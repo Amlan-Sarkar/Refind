@@ -152,7 +152,7 @@ fun PdfPagesPreview(
         isLoading = true
         errorMessage = null
         val result = withContext(Dispatchers.IO) {
-            runCatching {
+            runCatching<Pair<Int, List<RenderedPdfPage>>> {
                 val uri = Uri.parse(docUri)
                 val pfd: ParcelFileDescriptor? = if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
                     ParcelFileDescriptor.open(File(uri.path!!), ParcelFileDescriptor.MODE_READ_ONLY)
@@ -177,7 +177,7 @@ fun PdfPagesPreview(
                                 pages += RenderedPdfPage(pageNumber = index + 1, bitmap = bitmap.asImageBitmap())
                             }
                         }
-                        total to pages
+                        total to pages.toList()
                     }
                 } ?: (0 to emptyList())
             }
