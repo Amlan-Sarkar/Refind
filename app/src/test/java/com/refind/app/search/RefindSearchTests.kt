@@ -88,5 +88,47 @@ class RefindSearchTests {
         assertTrue(ranked.isNotEmpty())
         assertEquals(1L, ranked.first().document.id)
         assertTrue(ranked.first().snippet.contains("Electricity", ignoreCase = true))
+        assertTrue(ranked.first().matchReason.isNotBlank())
+    }
+
+    @Test
+    fun conceptSemanticEngineMatchesRelatedUtilityConcepts() {
+        val parsed = QueryProcessor.parse("internet bill")
+        val result = ConceptSemanticEngine.score(
+            query = parsed,
+            documentText = "Fiber Broadband Monthly Plan Invoice Paid Rs 999 due 01/09/2026 kWh meter none",
+            fileName = "fiber_receipt.pdf",
+            categoryHint = "Receipts & Bills"
+        )
+
+        assertTrue(result.matchedConcepts.contains("Utility & Home Bills"))
+        assertTrue(result.trigramCosine > 0.0)
+    }
+
+    @Test
+    fun hybridRankerProducesConceptualMatchAndReasonWithoutExactPhrase() {
+        val docs = listOf(
+            IndexedDocument(
+                id = 10L,
+                docUri = "content://doc/10",
+                treeUri = "refind://shared-vault",
+                fileName = "broadband_statement.pdf",
+                mimeType = "application/pdf",
+                fileKind = FileKind.PDF,
+                sizeBytes = 95_000L,
+                modifiedAt = 1_755_250_000_000L,
+                indexedAt = 1_755_250_100_000L,
+                extractedText = "Airtel Fiber Broadband Wifi Recharge Invoice Paid Rs 799 due date 12/09/2026",
+                entities = listOf("Rs 799"),
+                categoryHint = "Receipts & Bills",
+                groupKey = "receipts & bills:broadband"
+            )
+        )
+
+        val parsed = QueryProcessor.parse("wifi recharge")
+        val ranked = HybridRanker.rank(parsed, docs, nowMillis = 1_755_300_000_000L)
+
+        assertEquals(1, ranked.size)
+        assertTrue(ranked.first().matchReason.isNotBlank())
     }
 }

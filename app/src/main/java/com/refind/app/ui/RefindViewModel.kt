@@ -1,11 +1,14 @@
 package com.refind.app.ui
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.refind.app.data.RefindCoordinator
@@ -22,11 +25,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.TimeUnit
 
 data class RefindUiState(
     val query: String = "",
     val selectedCategory: DocCategory = DocCategory.ALL,
     val groupedView: Boolean = false,
+    val autoSyncEnabled: Boolean = false,
     val watchedFolders: List<WatchedFolder> = emptyList(),
     val totalIndexedCount: Int = 0,
     val scanProgress: ScanProgress = ScanProgress(),
@@ -41,8 +46,11 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
 
     private val coordinator = RefindCoordinator(application.applicationContext)
     private val workManager = WorkManager.getInstance(application.applicationContext)
+    private val prefs = application.getSharedPreferences("refind_prefs", Context.MODE_PRIVATE)
 
-    private val _uiState = MutableStateFlow(RefindUiState())
+    private val _uiState = MutableStateFlow(
+        RefindUiState(autoSyncEnabled = prefs.getBoolean(PREF_AUTO_SYNC, false))
+    )
     val uiState: StateFlow<RefindUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
@@ -112,6 +120,58 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setAutoSyncEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(PREF_AUTO_SYNC, enabled).apply()
+        _uiState.update { it.copy(autoSyncEnabled = enabled) }
+        if (enabled) {
+            val periodic = PeriodicWorkRequestBuilder<VaultSyncJob>(6, TimeUnit.HOURS).build()
+            workManager.enqueueUniquePeriodicWork(
+                PERIODIC_WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                periodic
+            )
+            _uiState.update { it.copy(statusNote = "Background folder sync enabled (every 6h).") }
+        } else {
+            workManager.cancelUniqueWork(PERIODIC_WORK_NAME)
+            _uiState.update { it.copy(statusNote = "Background folder sync paused.") }
+        }
+    }
+
+    fun ingestSharedUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    scanProgress = ScanProgress(
+                        isRunning = true,
+                        processed = 0,
+                        total = uris.size,
+                        currentFile = "Importing shared file…"
+                    )
+                )
+            }
+            val added = coordinator.ingestSharedUris(uris)
+            _uiState.update { it.copy(scanProgress = ScanProgress(isRunning = false)) }
+            refreshOverviewAndSearch()
+            if (added.isNotEmpty()) {
+                val first = added.first()
+                _uiState.update {
+                    it.copy(
+                        statusNote = "Indexed ${added.size} shared file(s) offline.",
+                        previewMatch = it.results.firstOrNull { m -> m.document.docUri == first.docUri }
+                            ?: SearchMatch(
+                                document = first,
+                                score = 10.0,
+                                snippet = first.extractedText.take(150),
+                                matchedTerms = emptyList(),
+                                matchReason = "Shared"
+                            )
+                    )
+                }
+            }
+        }
+    }
+
     fun triggerImmediateScan() {
         if (scanJob?.isActive == true) return
         scanJob = viewModelScope.launch {
@@ -177,5 +237,10 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
         val matches = coordinator.search(state.query, state.selectedCategory)
         val grouped = coordinator.groupResults(matches)
         _uiState.update { it.copy(results = matches, groups = grouped) }
+    }
+
+    companion object {
+        private const val PREF_AUTO_SYNC = "auto_sync_enabled"
+        private const val PERIODIC_WORK_NAME = "refind_periodic_sync"
     }
 }

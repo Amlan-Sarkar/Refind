@@ -57,15 +57,19 @@ object HybridRanker {
             }
 
             var directTokenHits = 0
+            var matchedFile = false
+            var matchedCue = false
             for (token in query.coreTokens) {
                 var hitThisToken = false
                 if (token in fileLower) {
                     score += 7.0
                     hitThisToken = true
+                    matchedFile = true
                 }
                 if (token in entityLower) {
                     score += 6.0
                     hitThisToken = true
+                    matchedCue = true
                 }
                 if (token in catLower) {
                     score += 4.0
@@ -107,9 +111,20 @@ object HybridRanker {
                 }
             }
 
+            val conceptResult = ConceptSemanticEngine.score(
+                query = query,
+                documentText = doc.extractedText,
+                fileName = doc.fileName,
+                categoryHint = doc.categoryHint
+            )
+            score += conceptResult.trigramCosine * 5.0
+            score += conceptResult.matchedConcepts.size * 2.4
+
             val hasMeaningfulMatch =
                 directTokenHits > 0 ||
                     synonymHits >= 2 ||
+                    conceptResult.matchedConcepts.isNotEmpty() ||
+                    conceptResult.trigramCosine >= 0.28 ||
                     (query.coreTokens.isEmpty() && query.formatHint != null && doc.fileKind == query.formatHint)
 
             if (!hasMeaningfulMatch) continue
@@ -119,11 +134,19 @@ object HybridRanker {
             score += 0.5 / (1.0 + ageDays / 30.0)
 
             val snippet = buildContextSnippet(doc.extractedText, matchedTerms.toList())
+            val reason = buildMatchReason(
+                matchedFile = matchedFile,
+                matchedCue = matchedCue,
+                directHits = directTokenHits,
+                concepts = conceptResult.matchedConcepts,
+                formatMatched = query.formatHint != null && doc.fileKind == query.formatHint
+            )
             results += SearchMatch(
                 document = doc,
                 score = score,
                 snippet = snippet,
-                matchedTerms = matchedTerms.toList()
+                matchedTerms = matchedTerms.toList(),
+                matchReason = reason
             )
         }
 
@@ -177,5 +200,21 @@ object HybridRanker {
             curr = tmp
         }
         return prev[b.length]
+    }
+
+    private fun buildMatchReason(
+        matchedFile: Boolean,
+        matchedCue: Boolean,
+        directHits: Int,
+        concepts: List<String>,
+        formatMatched: Boolean
+    ): String {
+        val parts = ArrayList<String>(3)
+        if (matchedCue) parts += "Cue"
+        if (matchedFile) parts += "Filename"
+        if (directHits > 0 && !matchedFile && !matchedCue) parts += "Content"
+        if (concepts.isNotEmpty()) parts += concepts.first()
+        if (formatMatched) parts += "Format"
+        return parts.take(2).joinToString(" · ")
     }
 }

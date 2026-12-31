@@ -106,6 +106,7 @@ fun RefindAppScreen(
     onRemoveFolder: (String) -> Unit,
     onScanNow: () -> Unit,
     onClearIndex: () -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit,
     onOpenPreview: (SearchMatch?) -> Unit,
     onOpenFoldersSheet: (Boolean) -> Unit,
     onDismissStatus: () -> Unit,
@@ -329,7 +330,8 @@ fun RefindAppScreen(
             onDismiss = { onOpenFoldersSheet(false) },
             onAddFolder = { folderPicker.launch(null) },
             onRemoveFolder = onRemoveFolder,
-            onClearIndex = onClearIndex
+            onClearIndex = onClearIndex,
+            onToggleAutoSync = onToggleAutoSync
         )
     }
 }
@@ -572,6 +574,23 @@ private fun ResultDocumentCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                if (match.matchReason.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = match.matchReason,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
@@ -667,19 +686,18 @@ private fun DocumentPreviewSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (doc.fileKind != FileKind.PDF) {
-                AsyncImage(
-                    model = Uri.parse(doc.docUri),
-                    contentDescription = doc.fileName,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+            if (doc.fileKind == FileKind.PDF) {
+                PdfPagesPreview(
+                    docUri = doc.docUri,
+                    pageCountHint = doc.pageCount
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+            } else {
+                ZoomableImagePreview(
+                    docUri = doc.docUri,
+                    contentDescription = doc.fileName
+                )
             }
+            Spacer(modifier = Modifier.height(12.dp))
 
             if (doc.entities.isNotEmpty()) {
                 Text(
@@ -751,7 +769,8 @@ private fun WatchedFoldersSheet(
     onDismiss: () -> Unit,
     onAddFolder: () -> Unit,
     onRemoveFolder: (String) -> Unit,
-    onClearIndex: () -> Unit
+    onClearIndex: () -> Unit,
+    onToggleAutoSync: (Boolean) -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -770,6 +789,39 @@ private fun WatchedFoldersSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Auto-sync folders every 6h",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Re-index new screenshots and downloads locally in the background",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = state.autoSyncEnabled,
+                        onCheckedChange = onToggleAutoSync
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 

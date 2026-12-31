@@ -14,6 +14,7 @@ import com.refind.app.model.SearchMatch
 import com.refind.app.model.WatchedFolder
 import com.refind.app.ocr.ImageOcrExtractor
 import com.refind.app.ocr.PdfTextExtractor
+import com.refind.app.search.EntityExtractor
 import com.refind.app.search.HybridRanker
 import com.refind.app.search.QueryProcessor
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +24,7 @@ import java.util.Locale
 class RefindCoordinator(private val appContext: Context) {
 
     private val db = IndexDatabaseHelper(appContext)
+    private val vaultStore = SharedVaultStore(appContext)
     private val imageOcr by lazy { ImageOcrExtractor(appContext) }
     private val pdfText by lazy { PdfTextExtractor(appContext, imageOcr) }
     private val scanner by lazy { FolderScanner(appContext, db, imageOcr, pdfText) }
@@ -101,6 +103,54 @@ class RefindCoordinator(private val appContext: Context) {
 
     suspend fun clearIndex() = withContext(Dispatchers.IO) {
         db.clearAll()
+        vaultStore.clearVaultFiles()
+    }
+
+    suspend fun ingestSharedUris(uris: List<Uri>): List<IndexedDocument> = withContext(Dispatchers.IO) {
+        val imported = ArrayList<IndexedDocument>()
+        for (sourceUri in uris) {
+            val stored = vaultStore.importUri(sourceUri) ?: continue
+            var pages = 1
+            var status = "OK"
+            val text = try {
+                if (stored.fileKind == FileKind.PDF) {
+                    val pdf = pdfText.extract(stored.localUri)
+                    pages = pdf.pageCount
+                    pdf.text
+                } else {
+                    imageOcr.extractText(stored.localUri)
+                }
+            } catch (_: Exception) {
+                status = "ERR"
+                ""
+            }
+            val bounded = text.take(20_000)
+            val meta = EntityExtractor.extract(
+                fileName = stored.displayName,
+                extractedText = bounded,
+                fileKind = stored.fileKind,
+                modifiedAtMillis = System.currentTimeMillis()
+            )
+            val doc = IndexedDocument(
+                docUri = stored.localUri.toString(),
+                treeUri = SharedVaultStore.VAULT_TREE_ID,
+                fileName = stored.displayName,
+                mimeType = stored.mimeType,
+                fileKind = stored.fileKind,
+                sizeBytes = stored.sizeBytes,
+                modifiedAt = System.currentTimeMillis(),
+                indexedAt = System.currentTimeMillis(),
+                pageCount = pages,
+                extractedText = bounded,
+                entities = meta.entities,
+                categoryHint = meta.categoryHint,
+                groupKey = meta.groupKey,
+                ocrStatus = status
+            )
+            db.upsertDocument(doc)
+            imported += doc
+        }
+        imported
     }
 
     private fun filterByCategory(

@@ -46,7 +46,8 @@ data class SearchMatch(
     val document: IndexedDocument,
     val score: Double,
     val snippet: String,
-    val matchedTerms: List<String>
+    val matchedTerms: List<String>,
+    val matchReason: String = ""
 )
 
 data class DocumentGroup(
