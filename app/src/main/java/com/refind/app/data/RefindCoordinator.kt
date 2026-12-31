@@ -1,0 +1,139 @@
+package com.refind.app.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import com.refind.app.indexer.FolderScanner
+import com.refind.app.model.DocCategory
+import com.refind.app.model.DocumentGroup
+import com.refind.app.model.FileKind
+import com.refind.app.model.IndexedDocument
+import com.refind.app.model.ScanProgress
+import com.refind.app.model.SearchMatch
+import com.refind.app.model.WatchedFolder
+import com.refind.app.ocr.ImageOcrExtractor
+import com.refind.app.ocr.PdfTextExtractor
+import com.refind.app.search.HybridRanker
+import com.refind.app.search.QueryProcessor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+class RefindCoordinator(private val appContext: Context) {
+
+    private val db = IndexDatabaseHelper(appContext)
+    private val imageOcr by lazy { ImageOcrExtractor(appContext) }
+    private val pdfText by lazy { PdfTextExtractor(appContext, imageOcr) }
+    private val scanner by lazy { FolderScanner(appContext, db, imageOcr, pdfText) }
+
+    suspend fun registerFolder(treeUri: Uri): WatchedFolder = withContext(Dispatchers.IO) {
+        val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(treeUri, takeFlags)
+        }
+        val label = resolveFolderDisplayName(treeUri)
+        val entry = WatchedFolder(
+            treeUri = treeUri.toString(),
+            displayName = label,
+            addedAt = System.currentTimeMillis(),
+            lastScannedAt = 0L,
+            fileCount = 0
+        )
+        db.upsertFolder(entry)
+        entry
+    }
+
+    suspend fun removeFolder(treeUri: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            appContext.contentResolver.releasePersistableUriPermission(
+                Uri.parse(treeUri),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        db.removeFolder(treeUri)
+    }
+
+    suspend fun listFolders(): List<WatchedFolder> = withContext(Dispatchers.IO) {
+        db.getWatchedFolders()
+    }
+
+    suspend fun totalIndexedCount(): Int = withContext(Dispatchers.IO) {
+        db.getDocumentCount()
+    }
+
+    suspend fun scanAll(onProgress: (ScanProgress) -> Unit): ScanProgress = withContext(Dispatchers.IO) {
+        scanner.scanAllFolders(onProgress)
+    }
+
+    suspend fun search(
+        queryText: String,
+        selectedCategory: DocCategory
+    ): List<SearchMatch> = withContext(Dispatchers.IO) {
+        val parsed = QueryProcessor.parse(queryText)
+        val ftsExpr = QueryProcessor.toFtsQuery(parsed)
+        val pool = if (ftsExpr.isBlank()) {
+            db.getRecentDocuments(limit = 250)
+        } else {
+            db.queryFtsCandidates(ftsExpr, limit = 250)
+        }
+
+        val ranked = HybridRanker.rank(parsed, pool)
+        filterByCategory(ranked, selectedCategory)
+    }
+
+    fun groupResults(matches: List<SearchMatch>): List<DocumentGroup> {
+        return matches
+            .groupBy { it.document.groupKey.ifBlank { it.document.categoryHint.lowercase(Locale.ROOT) } }
+            .entries
+            .map { (key, list) ->
+                val lead = list.first().document
+                val label = formatGroupTitle(key, lead.categoryHint)
+                DocumentGroup(
+                    groupKey = key,
+                    title = label,
+                    categoryHint = lead.categoryHint,
+                    items = list
+                )
+            }
+            .sortedByDescending { group -> group.items.maxOf { it.score } }
+    }
+
+    suspend fun clearIndex() = withContext(Dispatchers.IO) {
+        db.clearAll()
+    }
+
+    private fun filterByCategory(
+        matches: List<SearchMatch>,
+        category: DocCategory
+    ): List<SearchMatch> {
+        if (category == DocCategory.ALL) return matches
+        return matches.filter { item ->
+            val doc = item.document
+            when (category) {
+                DocCategory.ALL -> true
+                DocCategory.SCREENSHOTS -> doc.fileKind == FileKind.SCREENSHOT
+                DocCategory.PDFS -> doc.fileKind == FileKind.PDF
+                DocCategory.RECEIPTS_BILLS -> doc.categoryHint == DocCategory.RECEIPTS_BILLS.label
+                DocCategory.IDS_FORMS -> doc.categoryHint == DocCategory.IDS_FORMS.label
+                DocCategory.TICKETS -> doc.categoryHint == DocCategory.TICKETS.label
+                DocCategory.NOTES_ADDRESSES -> doc.categoryHint == DocCategory.NOTES_ADDRESSES.label
+            }
+        }
+    }
+
+    private fun resolveFolderDisplayName(uri: Uri): String {
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull().orEmpty()
+        val tail = docId.substringAfterLast(':').substringAfterLast('/').trim()
+        return tail.ifEmpty { "Selected Folder" }
+    }
+
+    private fun formatGroupTitle(groupKey: String, fallbackCategory: String): String {
+        val topic = groupKey.substringAfter(':', "").trim()
+        if (topic.isEmpty()) return fallbackCategory
+        val prettyTopic = topic.replace('-', ' ').replaceFirstChar {
+            if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
+        }
+        return "$fallbackCategory · $prettyTopic"
+    }
+}

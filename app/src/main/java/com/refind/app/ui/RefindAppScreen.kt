@@ -1,0 +1,869 @@
+package com.refind.app.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.refind.app.R
+import com.refind.app.model.DocCategory
+import com.refind.app.model.DocumentGroup
+import com.refind.app.model.FileKind
+import com.refind.app.model.SearchMatch
+import com.refind.app.voice.AudioQueryLauncher
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val SAMPLE_CUES = listOf(
+    "electricity bill",
+    "warranty",
+    "registration number",
+    "address"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RefindAppScreen(
+    state: RefindUiState,
+    onQueryChange: (String) -> Unit,
+    onSelectCategory: (DocCategory) -> Unit,
+    onToggleGrouped: () -> Unit,
+    onAddFolder: (Uri) -> Unit,
+    onRemoveFolder: (String) -> Unit,
+    onScanNow: () -> Unit,
+    onClearIndex: () -> Unit,
+    onOpenPreview: (SearchMatch?) -> Unit,
+    onOpenFoldersSheet: (Boolean) -> Unit,
+    onDismissStatus: () -> Unit,
+    onOpenExternal: (String, String) -> Unit
+) {
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) onAddFolder(uri)
+    }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val spoken = AudioQueryLauncher.extractSpokenQuery(res.resultCode, res.data)
+        if (!spoken.isNullOrBlank()) {
+            onQueryChange(spoken)
+        }
+    }
+
+    LaunchedEffect(state.statusNote) {
+        val msg = state.statusNote
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            onDismissStatus()
+        }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                ),
+                title = {
+                    Column {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "${stringResource(R.string.privacy_badge)} · ${state.totalIndexedCount} indexed",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { onOpenFoldersSheet(true) }) {
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = "Manage watched folders"
+                        )
+                    }
+                    IconButton(
+                        onClick = onScanNow,
+                        enabled = !state.scanProgress.isRunning && state.watchedFolders.isNotEmpty()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = "Scan watched folders"
+                        )
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp)
+        ) {
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                placeholder = {
+                    Text("Search bills, receipts, reg numbers, screenshots…")
+                },
+                leadingIcon = {
+                    Icon(Icons.Outlined.Search, contentDescription = null)
+                },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (state.query.isNotEmpty()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Clear search")
+                            }
+                        }
+                        if (AudioQueryLauncher.isAnyVoiceInputAvailable(context)) {
+                            IconButton(
+                                onClick = {
+                                    runCatching {
+                                        voiceLauncher.launch(AudioQueryLauncher.buildRecognizerIntent(context))
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Mic,
+                                    contentDescription = "Voice search",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                item {
+                    FilterChip(
+                        selected = state.groupedView,
+                        onClick = onToggleGrouped,
+                        label = { Text("Grouped") }
+                    )
+                }
+                items(DocCategory.entries) { category ->
+                    FilterChip(
+                        selected = state.selectedCategory == category,
+                        onClick = { onSelectCategory(category) },
+                        label = { Text(category.label) }
+                    )
+                }
+            }
+
+            if (state.scanProgress.isRunning) {
+                Spacer(modifier = Modifier.height(8.dp))
+                ScanProgressCard(state.scanProgress)
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            when {
+                state.watchedFolders.isEmpty() -> {
+                    OnboardingEmptyCard(
+                        onPickFolder = { folderPicker.launch(null) }
+                    )
+                }
+
+                state.results.isEmpty() -> {
+                    EmptyResultsCard(
+                        hasQuery = state.query.isNotBlank(),
+                        onPickFolder = { folderPicker.launch(null) },
+                        onScanNow = onScanNow,
+                        onTryCue = onQueryChange
+                    )
+                }
+
+                state.groupedView -> {
+                    GroupedResultsList(
+                        groups = state.groups,
+                        onPreview = onOpenPreview,
+                        onOpenExternal = onOpenExternal
+                    )
+                }
+
+                else -> {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        if (state.query.isBlank()) {
+                            item {
+                                QuickCueRow(onPickCue = onQueryChange)
+                            }
+                        }
+                        items(state.results, key = { it.document.id }) { match ->
+                            ResultDocumentCard(
+                                match = match,
+                                onClick = { onOpenPreview(match) },
+                                onOpenExternal = {
+                                    onOpenExternal(match.document.docUri, match.document.mimeType)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    state.previewMatch?.let { match ->
+        DocumentPreviewSheet(
+            match = match,
+            onDismiss = { onOpenPreview(null) },
+            onOpenExternal = {
+                onOpenExternal(match.document.docUri, match.document.mimeType)
+            }
+        )
+    }
+
+    if (state.showFoldersSheet) {
+        WatchedFoldersSheet(
+            state = state,
+            onDismiss = { onOpenFoldersSheet(false) },
+            onAddFolder = { folderPicker.launch(null) },
+            onRemoveFolder = onRemoveFolder,
+            onClearIndex = onClearIndex
+        )
+    }
+}
+
+@Composable
+private fun ScanProgressCard(progress: com.refind.app.model.ScanProgress) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Scanning locally (${progress.processed}/${progress.total})",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = progress.currentFile,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            if (progress.total > 0) {
+                LinearProgressIndicator(
+                    progress = { (progress.processed.toFloat() / progress.total.toFloat()).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickCueRow(onPickCue: (String) -> Unit) {
+    Column(modifier = Modifier.padding(bottom = 4.dp)) {
+        Text(
+            text = "Try memory cues",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SAMPLE_CUES.forEach { cue ->
+                AssistChip(
+                    onClick = { onPickCue(cue) },
+                    label = { Text(cue, style = MaterialTheme.typography.labelMedium) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnboardingEmptyCard(onPickFolder: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(
+                text = "Find anything you saved by what you remember",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Choose Screenshots, Downloads, or Documents. Text from images and PDFs is extracted and indexed strictly on your phone with zero internet permissions.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Button(onClick = onPickFolder, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.CreateNewFolder, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Select Folder to Index")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EmptyResultsCard(
+    hasQuery: Boolean,
+    onPickFolder: () -> Unit,
+    onScanNow: () -> Unit,
+    onTryCue: (String) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Text(
+                text = if (hasQuery) "No matching files found" else "No files indexed yet",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = if (hasQuery) {
+                    "Try fewer words, switch the filter to All, or tap Scan if new files arrived recently."
+                } else {
+                    "Tap Scan to read screenshots, photos, and PDFs inside your watched folders."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onScanNow) {
+                    Text("Scan Now")
+                }
+                OutlinedButton(onClick = onPickFolder) {
+                    Text("Add Folder")
+                }
+                if (hasQuery) {
+                    TextButton(onClick = { onTryCue("") }) {
+                        Text("Clear Query")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupedResultsList(
+    groups: List<DocumentGroup>,
+    onPreview: (SearchMatch) -> Unit,
+    onOpenExternal: (String, String) -> Unit
+) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        items(groups, key = { it.groupKey }) { group ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = group.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "${group.items.size} file(s)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                group.items.forEach { match ->
+                    ResultDocumentCard(
+                        match = match,
+                        onClick = { onPreview(match) },
+                        onOpenExternal = {
+                            onOpenExternal(match.document.docUri, match.document.mimeType)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ResultDocumentCard(
+    match: SearchMatch,
+    onClick: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    val doc = match.document
+    val highlightColor = MaterialTheme.colorScheme.primary
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            DocumentThumbnail(docUri = doc.docUri, fileKind = doc.fileKind)
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = doc.fileName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onOpenExternal, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.OpenInNew,
+                            contentDescription = "Open file",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "${doc.categoryHint} · ${formatDate(doc.modifiedAt)} · ${formatSize(doc.sizeBytes)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = highlightSnippet(match.snippet, match.matchedTerms, highlightColor),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (doc.entities.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        doc.entities.take(3).forEach { entity ->
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = entity,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DocumentThumbnail(docUri: String, fileKind: FileKind) {
+    if (fileKind == FileKind.PDF) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.PictureAsPdf,
+                contentDescription = "PDF document",
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(30.dp)
+            )
+        }
+    } else {
+        AsyncImage(
+            model = Uri.parse(docUri),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun DocumentPreviewSheet(
+    match: SearchMatch,
+    onDismiss: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    val doc = match.document
+    val clipboard = LocalClipboardManager.current
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Text(
+                text = doc.fileName,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "${doc.categoryHint} · ${doc.fileKind.label} · ${formatDate(doc.modifiedAt)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (doc.fileKind != FileKind.PDF) {
+                AsyncImage(
+                    model = Uri.parse(doc.docUri),
+                    contentDescription = doc.fileName,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            if (doc.entities.isNotEmpty()) {
+                Text(
+                    text = "Detected Cues (tap to copy)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    doc.entities.forEach { entity ->
+                        AssistChip(
+                            onClick = { clipboard.setText(AnnotatedString(entity)) },
+                            label = { Text(entity) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(onClick = onOpenExternal, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.OpenInNew, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Open File")
+                }
+                OutlinedButton(
+                    onClick = { clipboard.setText(AnnotatedString(doc.extractedText)) },
+                    enabled = doc.extractedText.isNotBlank(),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Copy Text")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Extracted Local Text",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = doc.extractedText.ifBlank { "No text found inside this file." },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WatchedFoldersSheet(
+    state: RefindUiState,
+    onDismiss: () -> Unit,
+    onAddFolder: () -> Unit,
+    onRemoveFolder: (String) -> Unit,
+    onClearIndex: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp)
+        ) {
+            Text(
+                text = "Watched Folders & Privacy",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Indexed text stays in app-private SQLite with zero network permissions and cloud backup disabled.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            state.watchedFolders.forEach { folder ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = folder.displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "${folder.fileCount} files",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { onRemoveFolder(folder.treeUri) }) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = "Remove folder"
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(onClick = onAddFolder, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.CreateNewFolder, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add Folder")
+                }
+                OutlinedButton(
+                    onClick = onClearIndex,
+                    enabled = state.totalIndexedCount > 0 || state.watchedFolders.isNotEmpty(),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Clear Index")
+                }
+            }
+        }
+    }
+}
+
+private fun highlightSnippet(
+    snippet: String,
+    terms: List<String>,
+    highlightColor: Color
+): AnnotatedString {
+    if (terms.isEmpty()) return AnnotatedString(snippet)
+    val lower = snippet.lowercase(Locale.ROOT)
+    return buildAnnotatedString {
+        append(snippet)
+        for (term in terms) {
+            val needle = term.lowercase(Locale.ROOT)
+            if (needle.length < 2) continue
+            var index = lower.indexOf(needle)
+            while (index >= 0) {
+                addStyle(
+                    style = SpanStyle(
+                        color = highlightColor,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    start = index,
+                    end = (index + needle.length).coerceAtMost(snippet.length)
+                )
+                index = lower.indexOf(needle, index + needle.length)
+            }
+        }
+    }
+}
+
+private fun formatDate(millis: Long): String {
+    if (millis <= 0L) return "Unknown date"
+    return SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(millis))
+}
+
+private fun formatSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 KB"
+    val kb = bytes / 1024.0
+    return if (kb < 1024.0) {
+        "${kb.toInt().coerceAtLeast(1)} KB"
+    } else {
+        String.format(Locale.getDefault(), "%.1f MB", kb / 1024.0)
+    }
+}
