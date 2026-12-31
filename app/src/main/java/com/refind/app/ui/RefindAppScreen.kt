@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -219,7 +219,7 @@ fun RefindAppScreen(
                             IconButton(
                                 onClick = {
                                     runCatching {
-                                        voiceLauncher.launch(AudioQueryLauncher.buildRecognizerIntent(context))
+                                        voiceLauncher.launch(AudioQueryLauncher.buildRecognizerIntent())
                                     }
                                 }
                             ) {
@@ -559,7 +559,7 @@ private fun ResultDocumentCard(
                     )
                     IconButton(onClick = onOpenExternal, modifier = Modifier.size(28.dp)) {
                         Icon(
-                            imageVector = Icons.Outlined.OpenInNew,
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
                             contentDescription = "Open file",
                             modifier = Modifier.size(16.dp)
                         )
@@ -707,7 +707,7 @@ private fun DocumentPreviewSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(onClick = onOpenExternal, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Outlined.OpenInNew, contentDescription = null)
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Open File")
                 }

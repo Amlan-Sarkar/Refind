@@ -20,11 +20,11 @@ object AudioQueryLauncher {
     }
 
     fun isAnyVoiceInputAvailable(context: Context): Boolean {
-        val intent = buildRecognizerIntent(context)
+        val intent = buildRecognizerIntent()
         return intent.resolveActivity(context.packageManager) != null
     }
 
-    fun buildRecognizerIntent(context: Context): Intent {
+    fun buildRecognizerIntent(): Intent {
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,

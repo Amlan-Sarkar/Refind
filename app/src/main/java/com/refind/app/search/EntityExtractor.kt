@@ -22,11 +22,11 @@ object EntityExtractor {
     )
 
     private val ID_REGEX = Regex(
-        """(?i)\b(?:reg(?:istration)?|inv(?:oice)?|order|policy|ref(?:erence)?|roll|pnr|ticket|app(?:lication)?|serial|imei)[\s#:.-]{0,4}([A-Z0-9][A-Z0-9-]{3,20})"""
+        """(?i)\b(?:reg(?:istration)?|inv(?:oice)?|order|policy|ref(?:erence)?|roll|pnr|ticket|app(?:lication)?|serial|imei)(?:\s+(?:no\.?|number|id))?[\s#:.-]{1,5}([A-Z0-9][A-Z0-9/-]{3,24})"""
     )
 
     private val STANDALONE_CODE_REGEX = Regex(
-        """\b[A-Z]{2,5}[-/]\d{4,10}\b"""
+        """\b[A-Z]{2,5}[-/][A-Z0-9-]{4,20}\b"""
     )
 
     private val DATE_REGEX = Regex(
@@ -77,7 +77,10 @@ object EntityExtractor {
         }
 
         STANDALONE_CODE_REGEX.findAll(combined).take(3).forEach { match ->
-            found += match.value.uppercase(Locale.ROOT)
+            val code = match.value.uppercase(Locale.ROOT)
+            if (code.any { it.isDigit() }) {
+                found += code
+            }
         }
 
         DATE_REGEX.findAll(combined).take(2).forEach { match ->
