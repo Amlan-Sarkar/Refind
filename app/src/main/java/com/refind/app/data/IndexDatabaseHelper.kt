@@ -258,8 +258,9 @@ class IndexDatabaseHelper(context: Context) :
         db.beginTransaction()
         try {
             val existingMeta = findDocMeta(db, doc.docUri)
-            val resolvedPinned = doc.isPinned || (existingMeta?.second == true)
-            val resolvedNote = doc.userNote.ifBlank { existingMeta?.third.orEmpty() }
+            val resolvedPinned = doc.isPinned || (existingMeta?.isPinned == true)
+            val resolvedNote = doc.userNote.ifBlank { existingMeta?.userNote.orEmpty() }
+            val resolvedSpot = doc.locationSpot.ifBlank { existingMeta?.locationSpot.orEmpty() }
             val entitiesJoined = doc.entities.joinToString(" | ")
             val visualTagsJoined = doc.visualTags.joinToString(" | ")
 
@@ -281,16 +282,16 @@ class IndexDatabaseHelper(context: Context) :
                 put("ocr_status", doc.ocrStatus)
                 put("is_pinned", if (resolvedPinned) 1 else 0)
                 put("user_note", resolvedNote)
-                put("location_spot", doc.locationSpot.ifBlank { existingMeta?.fourth.orEmpty() })
+                put("location_spot", resolvedSpot)
                 put("visual_scanned", 1)
             }
 
             val rowId: Long = if (existingMeta != null) {
-                db.update("documents", values, "id = ?", arrayOf(existingMeta.first.toString()))
+                db.update("documents", values, "id = ?", arrayOf(existingMeta.id.toString()))
                 if (ftsEnabled) {
-                    db.delete("documents_fts", "doc_id = ?", arrayOf(existingMeta.first.toString()))
+                    db.delete("documents_fts", "doc_id = ?", arrayOf(existingMeta.id.toString()))
                 }
-                existingMeta.first
+                existingMeta.id
             } else {
                 db.insertOrThrow("documents", null, values)
             }
@@ -303,7 +304,7 @@ class IndexDatabaseHelper(context: Context) :
                     put("entities_joined", entitiesJoined)
                     put("visual_tags", visualTagsJoined)
                     put("user_note", resolvedNote)
-                    put("location_spot", doc.locationSpot.ifBlank { existingMeta?.fourth.orEmpty() })
+                    put("location_spot", resolvedSpot)
                     put("extracted_text", doc.extractedText)
                 }
                 db.insert("documents_fts", null, ftsValues)
