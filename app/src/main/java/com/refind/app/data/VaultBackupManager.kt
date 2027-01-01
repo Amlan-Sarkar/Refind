@@ -29,7 +29,7 @@ data class VaultBackupEntry(
 object VaultBackupManager {
 
     private val MAGIC = byteArrayOf('R'.code.toByte(), 'F'.code.toByte(), 'B'.code.toByte(), 'K'.code.toByte())
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
     private const val PBKDF2_ITERATIONS = 100_000
@@ -79,7 +79,7 @@ object VaultBackupManager {
         require(magic.contentEquals(MAGIC)) { "Not a valid Refind backup file." }
 
         val version = dataIn.readInt()
-        require(version == FORMAT_VERSION) { "Unsupported backup version $version." }
+        require(version in 1..FORMAT_VERSION) { "Unsupported backup version $version." }
 
         val saltLen = dataIn.readInt()
         require(saltLen in 8..64) { "Invalid backup salt length." }
@@ -98,7 +98,7 @@ object VaultBackupManager {
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
         val plainBytes = cipher.doFinal(ciphertext)
 
-        return deserializeEntries(plainBytes)
+        return deserializeEntries(plainBytes, version)
     }
 
     private fun serializeEntries(entries: List<VaultBackupEntry>): ByteArray {
@@ -124,6 +124,7 @@ object VaultBackupManager {
                 out.writeUTF(doc.ocrStatus)
                 out.writeBoolean(doc.isPinned)
                 writeLongString(out, doc.userNote)
+                writeLongString(out, doc.locationSpot)
 
                 val bytes = entry.vaultFileBytes?.takeIf { it.size <= MAX_VAULT_FILE_BYTES }
                 if (bytes != null) {
@@ -138,7 +139,7 @@ object VaultBackupManager {
         return rawOut.toByteArray()
     }
 
-    private fun deserializeEntries(compressedBytes: ByteArray): List<VaultBackupEntry> {
+    private fun deserializeEntries(compressedBytes: ByteArray, version: Int): List<VaultBackupEntry> {
         DataInputStream(GZIPInputStream(ByteArrayInputStream(compressedBytes))).use { input ->
             val count = input.readInt()
             val list = ArrayList<VaultBackupEntry>(count.coerceAtLeast(0))
@@ -160,6 +161,7 @@ object VaultBackupManager {
                 val ocrStatus = input.readUTF()
                 val isPinned = input.readBoolean()
                 val userNote = readLongString(input)
+                val locationSpot = if (version >= 2) readLongString(input) else ""
 
                 val fileLen = input.readInt()
                 val fileBytes = if (fileLen >= 0) {
@@ -186,7 +188,8 @@ object VaultBackupManager {
                         groupKey = groupKey,
                         ocrStatus = ocrStatus,
                         isPinned = isPinned,
-                        userNote = userNote
+                        userNote = userNote,
+                        locationSpot = locationSpot
                     ),
                     vaultFileBytes = fileBytes
                 )

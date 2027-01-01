@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.core.content.FileProvider
 import com.refind.app.indexer.FolderScanner
 import com.refind.app.model.DocCategory
 import com.refind.app.model.DocumentGroup
@@ -106,9 +107,105 @@ class RefindCoordinator(private val appContext: Context) {
         db.updateUserNote(docId, note)
     }
 
+    suspend fun updateLocationSpot(docId: Long, spot: String) = withContext(Dispatchers.IO) {
+        db.updateLocationSpot(docId, spot)
+    }
+
+    suspend fun listSavedSpots(): List<String> = withContext(Dispatchers.IO) {
+        db.getDistinctSpots(limit = 8)
+    }
+
+    fun createSpotCaptureTarget(): Pair<File, Uri> {
+        val vaultDir = File(appContext.filesDir, "shared_vault").apply { mkdirs() }
+        val photoFile = File(vaultDir, "spot_${System.currentTimeMillis()}.jpg")
+        val contentUri = FileProvider.getUriForFile(
+            appContext,
+            "${appContext.packageName}.fileprovider",
+            photoFile
+        )
+        return photoFile to contentUri
+    }
+
+    suspend fun saveSpotPhoto(
+        photoFile: File?,
+        sourceUri: Uri?,
+        itemName: String,
+        locationSpot: String,
+        note: String
+    ): IndexedDocument? = withContext(Dispatchers.IO) {
+        val vaultDir = File(appContext.filesDir, "shared_vault").apply { mkdirs() }
+        val targetFile: File = when {
+            photoFile != null && photoFile.exists() && targetReady(photoFile) -> photoFile
+            sourceUri != null -> {
+                val dest = File(vaultDir, "spot_${System.currentTimeMillis()}.jpg")
+                appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+                    dest.outputStream().use { out -> input.copyTo(out) }
+                }
+                dest
+            }
+            else -> return@withContext null
+        }
+
+        if (!targetFile.exists() || targetFile.length() == 0L) {
+            runCatching { targetFile.delete() }
+            return@withContext null
+        }
+
+        val localUri = Uri.fromFile(targetFile)
+        val analysis = runCatching {
+            imageOcr.analyzeImage(localUri, includeVisualTags = true)
+        }.getOrNull()
+
+        val visualTags = analysis?.visualTags.orEmpty()
+        val ocrText = analysis?.ocrText.orEmpty().take(20_000)
+        val resolvedName = itemName.trim().take(80).ifBlank {
+            visualTags
+                .filterNot { it in GENERIC_VISUAL_SKIP }
+                .take(2)
+                .joinToString(" ")
+                .ifBlank { "Saved Item" }
+        }
+        val cleanLocation = locationSpot.trim().take(120)
+        val now = System.currentTimeMillis()
+        val meta = EntityExtractor.extract(
+            fileName = resolvedName,
+            extractedText = ocrText,
+            fileKind = FileKind.SPOT,
+            modifiedAtMillis = now
+        )
+        val groupKey = if (cleanLocation.isNotEmpty()) {
+            "spot:${cleanLocation.lowercase(Locale.ROOT)}"
+        } else {
+            meta.groupKey
+        }
+        val doc = IndexedDocument(
+            docUri = localUri.toString(),
+            treeUri = SPOT_TREE_ID,
+            fileName = resolvedName,
+            mimeType = "image/jpeg",
+            fileKind = FileKind.SPOT,
+            sizeBytes = targetFile.length(),
+            modifiedAt = now,
+            indexedAt = now,
+            pageCount = 1,
+            extractedText = ocrText,
+            entities = meta.entities,
+            visualTags = visualTags,
+            categoryHint = "Spots",
+            groupKey = groupKey,
+            ocrStatus = if (analysis != null) "OK" else "ERR",
+            userNote = note.trim().take(280),
+            locationSpot = cleanLocation
+        )
+        db.upsertDocument(doc)
+        doc
+    }
+
+    private fun targetReady(file: File): Boolean = file.length() > 0L
+
     suspend fun removeDocument(doc: IndexedDocument) = withContext(Dispatchers.IO) {
         db.deleteDocument(doc.id)
-        if (doc.treeUri == SharedVaultStore.VAULT_TREE_ID) {
+        if (doc.treeUri == SharedVaultStore.VAULT_TREE_ID || doc.treeUri == SPOT_TREE_ID) {
             val parsed = Uri.parse(doc.docUri)
             if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
                 runCatching { File(parsed.path!!).delete() }
@@ -119,7 +216,7 @@ class RefindCoordinator(private val appContext: Context) {
     suspend fun exportEncryptedBackup(destUri: Uri, passphrase: String): Int = withContext(Dispatchers.IO) {
         val docs = db.getAllDocumentsForBackup()
         val entries = docs.map { doc ->
-            val rawBytes = if (doc.treeUri == SharedVaultStore.VAULT_TREE_ID) {
+            val rawBytes = if (doc.treeUri == SharedVaultStore.VAULT_TREE_ID || doc.treeUri == SPOT_TREE_ID) {
                 val parsed = Uri.parse(doc.docUri)
                 if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
                     runCatching {
@@ -150,7 +247,7 @@ class RefindCoordinator(private val appContext: Context) {
         for (entry in entries) {
             var doc = entry.document
             val fileBytes = entry.vaultFileBytes
-            if (doc.treeUri == SharedVaultStore.VAULT_TREE_ID && fileBytes != null) {
+            if ((doc.treeUri == SharedVaultStore.VAULT_TREE_ID || doc.treeUri == SPOT_TREE_ID) && fileBytes != null) {
                 val safeName = doc.fileName.replace(Regex("""[^\w.\- ]"""), "_").ifBlank { "restored_item" }
                 val destFile = File(vaultDir, "${System.currentTimeMillis()}_$safeName")
                 destFile.writeBytes(fileBytes)
@@ -245,6 +342,7 @@ class RefindCoordinator(private val appContext: Context) {
             when (category) {
                 DocCategory.ALL -> true
                 DocCategory.PINNED -> doc.isPinned
+                DocCategory.SPOTS -> doc.fileKind == FileKind.SPOT || doc.locationSpot.isNotBlank()
                 DocCategory.PHOTOS -> doc.fileKind == FileKind.IMAGE
                 DocCategory.SCREENSHOTS -> doc.fileKind == FileKind.SCREENSHOT
                 DocCategory.PDFS -> doc.fileKind == FileKind.PDF
@@ -263,11 +361,21 @@ class RefindCoordinator(private val appContext: Context) {
     }
 
     private fun formatGroupTitle(groupKey: String, fallbackCategory: String): String {
+        val prefix = groupKey.substringBefore(':', "").trim()
         val topic = groupKey.substringAfter(':', "").trim()
         if (topic.isEmpty()) return fallbackCategory
         val prettyTopic = topic.replace('-', ' ').replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString()
         }
-        return "$fallbackCategory · $prettyTopic"
+        return if (prefix == "spot") {
+            "📍 $prettyTopic"
+        } else {
+            "$fallbackCategory · $prettyTopic"
+        }
+    }
+
+    companion object {
+        const val SPOT_TREE_ID = "refind://spots"
+        private val GENERIC_VISUAL_SKIP = setOf("Room", "Wood", "Indoor", "Wall", "Floor", "Screenshot")
     }
 }

@@ -33,6 +33,7 @@ object HybridRanker {
                     when {
                         doc.extractedText.isNotBlank() -> buildFallbackSnippet(doc.extractedText)
                         doc.visualTags.isNotEmpty() -> "Visual: ${doc.visualTags.take(5).joinToString(", ")}"
+                        doc.locationSpot.isNotBlank() -> "Saved at ${doc.locationSpot}"
                         else -> "Ready to preview"
                     }
                 }
@@ -41,7 +42,12 @@ object HybridRanker {
                     score = if (doc.isPinned) 2.0 else 1.0,
                     snippet = defaultSnippet,
                     matchedTerms = emptyList(),
-                    matchReason = if (doc.isPinned) "Pinned" else ""
+                    matchReason = when {
+                        doc.isPinned && doc.locationSpot.isNotBlank() -> "Pinned · Spot"
+                        doc.isPinned -> "Pinned"
+                        doc.locationSpot.isNotBlank() -> "Spot"
+                        else -> ""
+                    }
                 )
             }
         }
@@ -50,6 +56,11 @@ object HybridRanker {
 
         for (doc in candidates) {
             val fileLower = doc.fileName.lowercase(Locale.ROOT)
+            val spotLower = doc.locationSpot.lowercase(Locale.ROOT)
+            val spotWords = spotLower
+                .split(Regex("""[^\p{L}\p{N}]+"""))
+                .filter { it.length >= 2 }
+                .toHashSet()
             val entityLower = doc.entities.joinToString(" ").lowercase(Locale.ROOT)
             val visualLower = doc.visualTags.joinToString(" ").lowercase(Locale.ROOT)
             val visualWords = visualLower
@@ -71,6 +82,7 @@ object HybridRanker {
                 (query.exactPhrase in bodyLower ||
                     query.exactPhrase in fileLower ||
                     query.exactPhrase in noteLower ||
+                    query.exactPhrase in spotLower ||
                     query.exactPhrase in visualLower)
             ) {
                 score += 12.0
@@ -85,8 +97,14 @@ object HybridRanker {
             var matchedCue = false
             var matchedNote = false
             var matchedVisual = false
+            var matchedSpot = false
             for (token in query.coreTokens) {
                 var hitThisToken = false
+                if (token in spotWords || (spotLower.isNotEmpty() && token in spotLower)) {
+                    score += 8.5
+                    hitThisToken = true
+                    matchedSpot = true
+                }
                 if (token in visualWords || token in visualLower) {
                     score += 7.5
                     hitThisToken = true
@@ -118,7 +136,7 @@ object HybridRanker {
 
                 if (!hitThisToken && token.length >= 4) {
                     val maxDist = if (token.length >= 7) 2 else 1
-                    val fuzzyHit = (bodyWords + visualWords).any { word ->
+                    val fuzzyHit = (bodyWords + visualWords + spotWords).any { word ->
                         abs(word.length - token.length) <= maxDist && editDistance(token, word, maxDist) <= maxDist
                     }
                     if (fuzzyHit) {
@@ -140,7 +158,12 @@ object HybridRanker {
 
             var synonymHits = 0
             for (syn in query.expandedTerms) {
-                if (syn in visualWords || syn in visualLower) {
+                if (syn in spotWords || (spotLower.isNotEmpty() && syn in spotLower)) {
+                    score += 4.0
+                    synonymHits += 1
+                    matchedSpot = true
+                    if (matchedTerms.size < 6) matchedTerms += syn
+                } else if (syn in visualWords || syn in visualLower) {
                     score += 3.2
                     synonymHits += 1
                     matchedVisual = true
@@ -157,7 +180,8 @@ object HybridRanker {
                 documentText = "${doc.userNote} ${doc.extractedText}",
                 fileName = doc.fileName,
                 categoryHint = doc.categoryHint,
-                visualTags = doc.visualTags
+                visualTags = doc.visualTags,
+                locationSpot = doc.locationSpot
             )
             score += conceptResult.trigramCosine * 5.0
             score += conceptResult.matchedConcepts.size * 2.4
@@ -166,6 +190,7 @@ object HybridRanker {
                 directTokenHits > 0 ||
                     synonymHits >= 2 ||
                     matchedVisual ||
+                    matchedSpot ||
                     conceptResult.matchedConcepts.isNotEmpty() ||
                     conceptResult.trigramCosine >= 0.28 ||
                     (query.coreTokens.isEmpty() && query.formatHint != null && doc.fileKind == query.formatHint)
@@ -187,15 +212,19 @@ object HybridRanker {
             }
             val snippetSource = when {
                 matchedNote && doc.userNote.isNotBlank() -> "${doc.userNote} — ${doc.extractedText}"
+                matchedSpot && doc.userNote.isNotBlank() -> "${doc.userNote} · Saved at ${doc.locationSpot}"
+                matchedSpot -> "Saved at ${doc.locationSpot}" + if (visualSummary.isNotBlank()) " · $visualSummary" else ""
                 matchedVisual && visualSummary.isNotBlank() -> {
                     if (doc.extractedText.isNotBlank()) "$visualSummary · ${doc.extractedText}" else visualSummary
                 }
+                doc.extractedText.isBlank() && doc.userNote.isNotBlank() -> doc.userNote
                 doc.extractedText.isBlank() && visualSummary.isNotBlank() -> visualSummary
                 else -> doc.extractedText
             }
             val snippet = buildContextSnippet(snippetSource, matchedTerms.toList())
             val reason = buildMatchReason(
                 isPinned = doc.isPinned,
+                matchedSpot = matchedSpot,
                 matchedNote = matchedNote,
                 matchedVisual = matchedVisual,
                 matchedFile = matchedFile,
@@ -273,6 +302,7 @@ object HybridRanker {
 
     private fun buildMatchReason(
         isPinned: Boolean,
+        matchedSpot: Boolean,
         matchedNote: Boolean,
         matchedVisual: Boolean,
         matchedFile: Boolean,
@@ -281,13 +311,14 @@ object HybridRanker {
         concepts: List<String>,
         formatMatched: Boolean
     ): String {
-        val parts = ArrayList<String>(5)
+        val parts = ArrayList<String>(6)
         if (isPinned) parts += "Pinned"
+        if (matchedSpot) parts += "Spot"
         if (matchedNote) parts += "Note"
         if (matchedVisual) parts += "Visual"
         if (matchedCue) parts += "Cue"
         if (matchedFile) parts += "Filename"
-        if (directHits > 0 && !matchedFile && !matchedCue && !matchedNote && !matchedVisual) parts += "Content"
+        if (directHits > 0 && !matchedFile && !matchedCue && !matchedNote && !matchedVisual && !matchedSpot) parts += "Content"
         if (concepts.isNotEmpty()) parts += concepts.first()
         if (formatMatched) parts += "Format"
         return parts.distinct().take(2).joinToString(" · ")

@@ -56,6 +56,15 @@ object ConceptSemanticEngine {
         ),
         "Nature & Outdoors" to setOf(
             "plant", "flower", "tree", "sky", "mountain", "beach", "sunset", "garden"
+        ),
+        "Home & Storage Spots" to setOf(
+            "drawer", "shelf", "wardrobe", "almirah", "closet", "cupboard", "cabinet",
+            "desk", "table", "bedside", "backpack", "bag", "box", "kitchen", "bedroom",
+            "living", "garage", "car", "glovebox", "locker", "pouch"
+        ),
+        "Everyday Carry & Gear" to setOf(
+            "keys", "key", "charger", "adapter", "cable", "wallet", "passport", "glasses",
+            "spectacles", "watch", "earbuds", "headphones", "remote", "laptop", "umbrella"
         )
     )
 
@@ -64,12 +73,13 @@ object ConceptSemanticEngine {
         documentText: String,
         fileName: String,
         categoryHint: String,
-        visualTags: List<String> = emptyList()
+        visualTags: List<String> = emptyList(),
+        locationSpot: String = ""
     ): ConceptMatchResult {
         val queryTokens = (query.coreTokens + query.expandedTerms).distinct()
         if (queryTokens.isEmpty()) return ConceptMatchResult(0.0, emptyList())
 
-        val docSource = "$fileName $categoryHint ${visualTags.joinToString(" ")} $documentText"
+        val docSource = "$fileName $categoryHint $locationSpot ${visualTags.joinToString(" ")} $documentText"
             .lowercase(Locale.ROOT)
         val docWords = docSource
             .split(Regex("""[^\p{L}\p{N}]+"""))

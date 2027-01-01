@@ -62,13 +62,13 @@ jobs:
               --clobber
             gh release edit beta-latest \
               --prerelease \
-              --title "Refind v0.4.0-beta (In Development)" \
+              --title "Refind v0.5.0-beta (In Development)" \
               --notes "$NOTES"
           else
             gh release create beta-latest \
               dist/Refind-beta-android.apk \
               dist/Refind-beta-unsigned.apk \
               --prerelease \
-              --title "Refind v0.4.0-beta (In Development)" \
+              --title "Refind v0.5.0-beta (In Development)" \
               --notes "$NOTES"
           fi

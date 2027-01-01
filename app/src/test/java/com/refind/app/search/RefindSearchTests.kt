@@ -261,7 +261,8 @@ class RefindSearchTests {
                 categoryHint = "Receipts & Bills",
                 groupKey = "receipts & bills:electricity",
                 isPinned = true,
-                userNote = "Home electricity account"
+                userNote = "Home electricity account",
+                locationSpot = "Study Desk Drawer"
             ),
             vaultFileBytes = sampleBytes
         )
@@ -273,6 +274,7 @@ class RefindSearchTests {
         val restored = VaultBackupManager.importEncrypted(ByteArrayInputStream(encrypted), "super-secret-pass")
         assertEquals(1, restored.size)
         assertEquals("Home electricity account", restored.first().document.userNote)
+        assertEquals("Study Desk Drawer", restored.first().document.locationSpot)
         assertTrue(restored.first().document.isPinned)
         assertEquals(listOf("Screenshot", "Document"), restored.first().document.visualTags)
         assertArrayEquals(sampleBytes, restored.first().vaultFileBytes)
@@ -283,5 +285,50 @@ class RefindSearchTests {
         } catch (_: Exception) {
             // Expected tampered / wrong-key rejection
         }
+    }
+
+    @Test
+    fun hybridRankerFindsPhysicalSpotsByThingAndLocationSynonym() {
+        val passportSpot = IndexedDocument(
+            id = 70L,
+            docUri = "file:///shared_vault/spot_1.jpg",
+            treeUri = "refind://spots",
+            fileName = "Passport & Locker Key",
+            mimeType = "image/jpeg",
+            fileKind = FileKind.SPOT,
+            sizeBytes = 320_000L,
+            modifiedAt = 1_755_220_000_000L,
+            indexedAt = 1_755_220_100_000L,
+            extractedText = "REPUBLIC OF INDIA PASSPORT",
+            visualTags = listOf("Document", "Passport", "Book"),
+            categoryHint = "Spots",
+            groupKey = "spot:almirah top shelf",
+            locationSpot = "Almirah Top Shelf",
+            userNote = "Inside blue pouch"
+        )
+        val distractor = IndexedDocument(
+            id = 71L,
+            docUri = "content://doc/71",
+            treeUri = "content://tree/1",
+            fileName = "grocery_bill.png",
+            mimeType = "image/png",
+            fileKind = FileKind.SCREENSHOT,
+            sizeBytes = 90_000L,
+            modifiedAt = 1_755_210_000_000L,
+            indexedAt = 1_755_210_100_000L,
+            extractedText = "Supermarket milk bread Rs 210",
+            categoryHint = "Receipts & Bills"
+        )
+
+        val naturalItemQuery = QueryProcessor.parse("where did i keep my passport")
+        assertEquals(listOf("passport"), naturalItemQuery.coreTokens)
+        val itemMatches = HybridRanker.rank(naturalItemQuery, listOf(passportSpot, distractor))
+        assertEquals(70L, itemMatches.first().document.id)
+
+        val roomSynonymQuery = QueryProcessor.parse("wardrobe")
+        val roomMatches = HybridRanker.rank(roomSynonymQuery, listOf(passportSpot, distractor))
+        assertEquals(1, roomMatches.size)
+        assertEquals(70L, roomMatches.first().document.id)
+        assertTrue(roomMatches.first().matchReason.contains("Spot"))
     }
 }

@@ -28,8 +28,9 @@ Refind watches only user-selected folders and files explicitly shared into its p
 | :--- | :--- |
 | **UI & Media** | Kotlin + Jetpack Compose (Material 3), pinch/double-tap zoomable image preview, scrollable `PdfRenderer` page preview |
 | **Vault Lock** | AndroidX `BiometricPrompt` (`BIOMETRIC_WEAK` / `DEVICE_CREDENTIAL`) via [VaultLockOverlay.kt](app/src/main/java/com/refind/app/ui/VaultLockOverlay.kt) |
-| **Local Index** | SQLite FTS5 v3 (`unicode61` tokenizer, automatic FTS4 fallback), non-destructive migrations preserving pins, notes & visual upgrades |
-| **Organization & Notes** | Star/Pin important docs, attach searchable local memory notes (`userNote`), filter by `Pinned` & `Photos`, sort by `Relevance` or `Newest`, recent search history |
+| **Local Index** | SQLite FTS5 v4 (`unicode61` tokenizer, automatic FTS4 fallback), non-destructive migrations preserving pins, notes, locations & visual upgrades |
+| **Refind Spots (Physical Items)** | 1-tap `Snap Spot` camera capture ([SpotCaptureSheet.kt](app/src/main/java/com/refind/app/ui/SpotCaptureSheet.kt)), room/storage quick presets, `📍` location pills, editable `"Move / Update Spot"`, and `Spots` filter/grouping |
+| **Organization & Notes** | Star/Pin important docs, attach searchable local memory notes (`userNote`), filter by `Pinned`, `Spots` & `Photos`, sort by `Relevance` or `Newest`, recent search history |
 | **On-Device OCR & Vision** | Google ML Kit Text Recognition (`Latin` + `Devanagari`) + offline ML Kit `ImageLabeling` & `FaceDetection` ([VisualTagger.kt](app/src/main/java/com/refind/app/ocr/VisualTagger.kt)) so searches like `portrait`, `human`, `guy`, `face`, or `pet` match unlabelled photos |
 | **PDF Extraction** | `PdfBox-Android` for digital PDFs + `PdfRenderer` + ML Kit OCR fallback for scanned PDFs |
 | **Share In & Out** | `ACTION_SEND` / `ACTION_SEND_MULTIPLE` receiver into `SharedVaultStore` + `FileProvider` Share-out action |
@@ -75,8 +76,9 @@ Refind/
 │       ├── voice/
 │       │   └── AudioQueryLauncher.kt     # Offline-preferred speech input helper
 │       └── ui/
-│           ├── RefindViewModel.kt        # Search state, recent queries, vault lock, pins & notes
-│           ├── RefindAppScreen.kt        # Search UI, sort/group chips, preview notes & privacy sheet
+│           ├── RefindViewModel.kt        # Search state, Spot capture, vault lock, pins & notes
+│           ├── RefindAppScreen.kt        # Search UI, Snap Spot FAB, location pills & privacy sheet
+│           ├── SpotCaptureSheet.kt       # Camera/gallery physical item spot & room tagger
 │           ├── MediaPreviewers.kt        # Zoomable image viewer & scrollable PDF page viewer
 │           ├── VaultLockOverlay.kt       # Biometric / device credential lock screen
 │           └── theme/Theme.kt            # Obsidian dark / clean light Material 3 theme

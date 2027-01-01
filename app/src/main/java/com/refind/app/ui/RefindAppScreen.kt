@@ -35,8 +35,10 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
@@ -48,6 +50,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -95,6 +98,7 @@ import com.refind.app.model.IndexedDocument
 import com.refind.app.model.SearchMatch
 import com.refind.app.model.SortMode
 import com.refind.app.voice.AudioQueryLauncher
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -102,8 +106,9 @@ import java.util.Locale
 private val SAMPLE_CUES = listOf(
     "electricity bill",
     "portrait",
+    "passport",
+    "charger",
     "warranty",
-    "registration number",
     "address"
 )
 
@@ -129,6 +134,9 @@ fun RefindAppScreen(
     onUnlockVault: () -> Unit,
     onTogglePin: (IndexedDocument) -> Unit,
     onSaveNote: (IndexedDocument, String) -> Unit,
+    onUpdateLocationSpot: (IndexedDocument, String) -> Unit,
+    onPrepareSpotCamera: () -> Pair<File, Uri>,
+    onSaveSpot: (File?, Uri?, String, String, String) -> Unit,
     onDeleteDoc: (IndexedDocument) -> Unit,
     onOpenPreview: (SearchMatch?) -> Unit,
     onOpenFoldersSheet: (Boolean) -> Unit,
@@ -143,10 +151,40 @@ fun RefindAppScreen(
     var backupIsExport by remember { mutableStateOf(true) }
     var backupPassphrase by remember { mutableStateOf("") }
 
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var spotDraftFile by remember { mutableStateOf<File?>(null) }
+    var spotDraftGalleryUri by remember { mutableStateOf<Uri?>(null) }
+    var spotPreviewUri by remember { mutableStateOf<Uri?>(null) }
+
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) onAddFolder(uri)
+    }
+
+    val spotGalleryPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            spotDraftFile = null
+            spotDraftGalleryUri = uri
+            spotPreviewUri = uri
+        }
+    }
+
+    val spotCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingCameraFile
+        val uri = pendingCameraUri
+        if (success && file != null && file.length() > 0L && uri != null) {
+            spotDraftFile = file
+            spotDraftGalleryUri = null
+            spotPreviewUri = uri
+        } else {
+            runCatching { file?.delete() }
+        }
     }
 
     val backupExportPicker = rememberLauncherForActivityResult(
@@ -189,6 +227,28 @@ fun RefindAppScreen(
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background,
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = {
+                    val (file, contentUri) = onPrepareSpotCamera()
+                    pendingCameraFile = file
+                    pendingCameraUri = contentUri
+                    runCatching { spotCameraLauncher.launch(contentUri) }
+                        .onFailure {
+                            runCatching { file.delete() }
+                            spotGalleryPicker.launch(arrayOf("image/*"))
+                        }
+                },
+                icon = {
+                    Icon(Icons.Outlined.PhotoCamera, contentDescription = null)
+                },
+                text = {
+                    Text("Snap Spot")
+                },
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            )
+        },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -269,7 +329,7 @@ fun RefindAppScreen(
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 placeholder = {
-                    Text("Search bills, receipts, reg numbers, screenshots…")
+                    Text("Search bills, items kept, portraits, reg nos…")
                 },
                 leadingIcon = {
                     Icon(Icons.Outlined.Search, contentDescription = null)
@@ -363,7 +423,7 @@ fun RefindAppScreen(
                 else -> {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = 88.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         if (state.query.isBlank() && state.recentQueries.isNotEmpty()) {
@@ -407,9 +467,11 @@ fun RefindAppScreen(
     state.previewMatch?.let { match ->
         DocumentPreviewSheet(
             match = match,
+            savedSpots = state.savedSpots,
             onDismiss = { onOpenPreview(null) },
             onTogglePin = { onTogglePin(match.document) },
             onSaveNote = { note -> onSaveNote(match.document, note) },
+            onUpdateLocationSpot = { spot -> onUpdateLocationSpot(match.document, spot) },
             onDelete = { onDeleteDoc(match.document) },
             onOpenExternal = {
                 onOpenExternal(match.document.docUri, match.document.mimeType)
@@ -500,6 +562,29 @@ fun RefindAppScreen(
                 TextButton(onClick = { pendingBackupUri = null }) {
                     Text("Cancel")
                 }
+            }
+        )
+    }
+
+    spotPreviewUri?.let { uri ->
+        SpotCaptureSheet(
+            previewUri = uri,
+            savedSpots = state.savedSpots,
+            onPickFromGallery = { spotGalleryPicker.launch(arrayOf("image/*")) },
+            onDismiss = {
+                val unsavedFile = spotDraftFile
+                spotPreviewUri = null
+                spotDraftFile = null
+                spotDraftGalleryUri = null
+                runCatching { unsavedFile?.delete() }
+            },
+            onSave = { itemName, locationSpot, note ->
+                val f = spotDraftFile
+                val g = spotDraftGalleryUri
+                spotPreviewUri = null
+                spotDraftFile = null
+                spotDraftGalleryUri = null
+                onSaveSpot(f, g, itemName, locationSpot, note)
             }
         )
     }
@@ -627,7 +712,7 @@ private fun OnboardingEmptyCard(onPickFolder: () -> Unit) {
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Choose Screenshots, Downloads, or Documents. Text from images and PDFs is extracted and indexed strictly on your phone with zero internet permissions.",
+                text = "Choose Screenshots or Documents to index files offline, or tap Snap Spot below to save photos of where physical things (keys, passports, chargers) are kept.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -697,7 +782,7 @@ private fun GroupedResultsList(
 ) {
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 88.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         items(groups, key = { it.groupKey }) { group ->
@@ -797,20 +882,54 @@ private fun ResultDocumentCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                if (match.matchReason.isNotBlank()) {
+                if (doc.locationSpot.isNotBlank() || match.matchReason.isNotBlank()) {
                     Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                        shape = RoundedCornerShape(999.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = match.matchReason,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
+                        if (doc.locationSpot.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.LocationOn,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = doc.locationSpot,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (match.matchReason.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = match.matchReason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -823,35 +942,7 @@ private fun ResultDocumentCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (doc.visualTags.isNotEmpty()) {
-                Text(
-                    text = "Detected Visual Tags",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    doc.visualTags.forEach { tag ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = tag,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
-            if (doc.entities.isNotEmpty()) {
+                if (doc.entities.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -910,9 +1001,11 @@ private fun DocumentThumbnail(docUri: String, fileKind: FileKind) {
 @Composable
 private fun DocumentPreviewSheet(
     match: SearchMatch,
+    savedSpots: List<String>,
     onDismiss: () -> Unit,
     onTogglePin: () -> Unit,
     onSaveNote: (String) -> Unit,
+    onUpdateLocationSpot: (String) -> Unit,
     onDelete: () -> Unit,
     onOpenExternal: () -> Unit,
     onShareExternal: () -> Unit
@@ -920,6 +1013,7 @@ private fun DocumentPreviewSheet(
     val doc = match.document
     val clipboard = LocalClipboardManager.current
     var noteDraft by remember(doc.id, doc.userNote) { mutableStateOf(doc.userNote) }
+    var spotDraft by remember(doc.id, doc.locationSpot) { mutableStateOf(doc.locationSpot) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -969,6 +1063,52 @@ private fun DocumentPreviewSheet(
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
+
+            if (doc.fileKind != FileKind.PDF) {
+                OutlinedTextField(
+                    value = spotDraft,
+                    onValueChange = { spotDraft = it.take(120) },
+                    label = { Text("Where It's Kept (Physical Spot)") },
+                    placeholder = { Text("e.g., Wardrobe top shelf, Desk drawer") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.LocationOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                val spotPresets = remember(savedSpots) {
+                    (savedSpots + listOf("Wardrobe", "Desk Drawer", "Backpack", "Car"))
+                        .distinctBy { it.lowercase() }
+                        .take(6)
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    spotPresets.forEach { preset ->
+                        FilterChip(
+                            selected = spotDraft.equals(preset, ignoreCase = true),
+                            onClick = { spotDraft = preset },
+                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                if (spotDraft.trim() != doc.locationSpot) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Button(
+                        onClick = { onUpdateLocationSpot(spotDraft) },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text(if (doc.locationSpot.isBlank()) "Save Spot" else "Move / Update Spot")
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             OutlinedTextField(
                 value = noteDraft,

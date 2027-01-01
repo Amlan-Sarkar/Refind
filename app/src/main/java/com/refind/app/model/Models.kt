@@ -3,12 +3,14 @@ package com.refind.app.model
 enum class FileKind(val label: String) {
     SCREENSHOT("Screenshot"),
     IMAGE("Image"),
-    PDF("PDF")
+    PDF("PDF"),
+    SPOT("Spot")
 }
 
 enum class DocCategory(val label: String) {
     ALL("All"),
     PINNED("Pinned"),
+    SPOTS("Spots"),
     RECEIPTS_BILLS("Receipts & Bills"),
     IDS_FORMS("IDs & Forms"),
     TICKETS("Tickets & Passes"),
@@ -49,7 +51,8 @@ data class IndexedDocument(
     val groupKey: String = "",
     val ocrStatus: String = "OK",
     val isPinned: Boolean = false,
-    val userNote: String = ""
+    val userNote: String = "",
+    val locationSpot: String = ""
 )
 
 data class SearchMatch(

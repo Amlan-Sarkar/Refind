@@ -21,6 +21,7 @@ object QueryProcessor {
         "a", "an", "the", "that", "this", "those", "these", "my", "our", "your",
         "with", "for", "from", "of", "in", "on", "at", "to", "and", "or",
         "find", "search", "look", "show", "get", "give", "where", "is", "was",
+        "did", "do", "have", "i", "put", "keep", "kept", "stored", "placed", "left",
         "me", "file", "files", "document", "docs", "doc", "photo", "image", "pic",
         "picture", "saved", "remember", "about"
     )
@@ -58,7 +59,21 @@ object QueryProcessor {
         "cat" to listOf("pet", "animal", "kitten", "mammal"),
         "car" to listOf("vehicle", "automobile", "wheel", "road"),
         "bike" to listOf("bicycle", "motorcycle", "vehicle", "helmet"),
-        "food" to listOf("meal", "dish", "cuisine", "plate", "tableware")
+        "food" to listOf("meal", "dish", "cuisine", "plate", "tableware"),
+        // Physical item & home storage synonyms
+        "wardrobe" to listOf("almirah", "closet", "cupboard", "shelf", "cabinet"),
+        "almirah" to listOf("wardrobe", "closet", "cupboard", "shelf", "cabinet"),
+        "closet" to listOf("wardrobe", "almirah", "cupboard", "shelf"),
+        "cupboard" to listOf("almirah", "wardrobe", "cabinet", "shelf", "drawer"),
+        "drawer" to listOf("desk", "cabinet", "table", "bedside", "organizer"),
+        "backpack" to listOf("bag", "pouch", "rucksack", "luggage", "suitcase"),
+        "bag" to listOf("backpack", "pouch", "luggage", "handbag", "suitcase"),
+        "charger" to listOf("adapter", "cable", "wire", "plug", "usb", "powerbank", "cord"),
+        "cable" to listOf("charger", "wire", "cord", "usb", "adapter"),
+        "keys" to listOf("key", "keychain", "locker", "padlock"),
+        "earbuds" to listOf("headphones", "earphones", "airpods", "tws", "audio"),
+        "headphones" to listOf("earbuds", "earphones", "headset", "audio"),
+        "glasses" to listOf("spectacles", "sunglasses", "eyewear", "specs")
     )
 
     fun parse(rawInput: String): ParsedQuery {

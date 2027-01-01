@@ -20,6 +20,7 @@ import com.refind.app.model.ScanProgress
 import com.refind.app.model.SearchMatch
 import com.refind.app.model.SortMode
 import com.refind.app.model.WatchedFolder
+import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,7 @@ data class RefindUiState(
     val watchedFolders: List<WatchedFolder> = emptyList(),
     val totalIndexedCount: Int = 0,
     val sharedVaultCount: Int = 0,
+    val savedSpots: List<String> = emptyList(),
     val recentQueries: List<String> = emptyList(),
     val scanProgress: ScanProgress = ScanProgress(),
     val results: List<SearchMatch> = emptyList(),
@@ -187,6 +189,61 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     statusNote = if (clean.isBlank()) "Memory note cleared." else "Saved local memory note."
                 )
+            }
+        }
+    }
+
+    fun updateLocationSpot(doc: IndexedDocument, rawSpot: String) {
+        val clean = rawSpot.trim().take(120)
+        viewModelScope.launch {
+            coordinator.updateLocationSpot(doc.id, clean)
+            refreshOverviewAndSearch()
+            syncPreviewDoc(doc.id) {
+                it.copy(
+                    locationSpot = clean,
+                    modifiedAt = System.currentTimeMillis(),
+                    groupKey = if (clean.isNotEmpty()) "spot:${clean.lowercase()}" else it.groupKey
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    statusNote = if (clean.isBlank()) "Location cleared." else "Updated spot to \"$clean\"."
+                )
+            }
+        }
+    }
+
+    fun createSpotCameraTarget(): Pair<File, Uri> = coordinator.createSpotCaptureTarget()
+
+    fun saveSpot(
+        photoFile: File?,
+        sourceUri: Uri?,
+        itemName: String,
+        locationSpot: String,
+        note: String
+    ) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    scanProgress = ScanProgress(
+                        isRunning = true,
+                        processed = 0,
+                        total = 1,
+                        currentFile = "Tagging spot offline…"
+                    )
+                )
+            }
+            val saved = coordinator.saveSpotPhoto(photoFile, sourceUri, itemName, locationSpot, note)
+            _uiState.update { it.copy(scanProgress = ScanProgress(isRunning = false)) }
+            refreshOverviewAndSearch()
+            if (saved != null) {
+                _uiState.update {
+                    it.copy(statusNote = "Saved \"${saved.fileName}\" at ${saved.locationSpot}.")
+                }
+            } else {
+                _uiState.update {
+                    it.copy(statusNote = "Could not save photo for this spot.")
+                }
             }
         }
     }
@@ -383,11 +440,13 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
         val folders = coordinator.listFolders()
         val count = coordinator.totalIndexedCount()
         val vaultCount = coordinator.sharedVaultCount()
+        val spots = coordinator.listSavedSpots()
         _uiState.update {
             it.copy(
                 watchedFolders = folders,
                 totalIndexedCount = count,
-                sharedVaultCount = vaultCount
+                sharedVaultCount = vaultCount,
+                savedSpots = spots
             )
         }
         runSearch()
