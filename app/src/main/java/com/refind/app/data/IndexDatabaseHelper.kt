@@ -404,6 +404,8 @@ class IndexDatabaseHelper(context: Context) :
         return out
     }
 
+    fun getAllDocumentsForBackup(): List<IndexedDocument> = getRecentDocuments(limit = 10_000)
+
     fun queryFtsCandidates(ftsQuery: String, limit: Int = 250): List<IndexedDocument> {
         if (ftsQuery.isBlank() || !ftsEnabled) {
             return getRecentDocuments(limit)

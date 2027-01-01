@@ -1,6 +1,11 @@
-# Refind *(Working Title)*
+# Refind *(Working Title · In Development)*
 
-> **Local-first memory search for Android screenshots, PDFs, receipts, and downloads.**
+![Status](https://img.shields.io/badge/Status-In_Development_(Beta)-f59e0b?style=flat-square)
+![Platform](https://img.shields.io/badge/Android-7.0%2B_(API_24)-38bdf8?style=flat-square)
+![Network](https://img.shields.io/badge/Network_Permissions-Zero-10b981?style=flat-square)
+
+> **Local-first memory search for Android screenshots, PDFs, receipts, and downloads.**  
+> **Beta / In Development:** Features are evolving rapidly. Grab the latest directly installable APK (`Refind-beta-android.apk`) from [**GitHub Releases →**](https://github.com/Amlan-Sarkar/Refind/releases/tag/beta-latest).
 
 People accumulate hundreds of screenshots, bills, receipts, forms, and PDFs every month—often remembering *what was inside* a file (`"electricity bill screenshot"`, `"warranty PDF"`, `"registration number"`) without remembering its filename, folder, or date.
 
@@ -28,6 +33,7 @@ Refind watches only user-selected folders and files explicitly shared into its p
 | **On-Device OCR & Vision** | Google ML Kit Text Recognition (`Latin` + `Devanagari`) + offline ML Kit `ImageLabeling` & `FaceDetection` ([VisualTagger.kt](app/src/main/java/com/refind/app/ocr/VisualTagger.kt)) so searches like `portrait`, `human`, `guy`, `face`, or `pet` match unlabelled photos |
 | **PDF Extraction** | `PdfBox-Android` for digital PDFs + `PdfRenderer` + ML Kit OCR fallback for scanned PDFs |
 | **Share In & Out** | `ACTION_SEND` / `ACTION_SEND_MULTIPLE` receiver into `SharedVaultStore` + `FileProvider` Share-out action |
+| **Encrypted Backup** | Offline `PBKDF2WithHmacSHA256` + `AES-256-GCM` `.rfbk` export/restore ([VaultBackupManager.kt](app/src/main/java/com/refind/app/data/VaultBackupManager.kt)) preserving pins, notes, and Shared Vault files |
 | **Background Sync** | Toggleable `WorkManager` (`VaultSyncJob`, 6-hour periodic schedule) + incremental `(modifiedAt, sizeBytes)` skip tracking |
 | **Voice Queries** | Android `RecognizerIntent` (`EXTRA_PREFER_OFFLINE = true`) with on-device engine support |
 | **Semantic & Smart Cues** | Pure-Kotlin `ConceptSemanticEngine` (character-trigram cosine + life-admin concept clusters), `"Why it matched"` pills (`matchReason`), offline `EntityExtractor`, and `HybridRanker` |
@@ -50,9 +56,10 @@ Refind/
 │       ├── MainActivity.kt               # FragmentActivity host, BiometricPrompt, Share in/out
 │       ├── model/Models.kt               # Document (isPinned, userNote), SortMode, Group & SearchMatch
 │       ├── data/
-│       │   ├── IndexDatabaseHelper.kt    # Local SQLite + FTS5/FTS4 engine (v2 non-destructive schema)
+│       │   ├── IndexDatabaseHelper.kt    # Local SQLite + FTS5/FTS4 engine (v3 non-destructive schema)
 │       │   ├── SharedVaultStore.kt       # Private app storage importer for shared files
-│       │   └── RefindCoordinator.kt      # Folder & vault indexing, pins/notes, search & grouping
+│       │   ├── VaultBackupManager.kt     # AES-256-GCM + PBKDF2 offline vault export/import
+│       │   └── RefindCoordinator.kt      # Folder & vault indexing, pins/notes, backups & search
 │       ├── indexer/
 │       │   ├── FolderScanner.kt          # Incremental SAF tree traversal & pruning
 │       │   └── VaultSyncJob.kt           # WorkManager background indexer

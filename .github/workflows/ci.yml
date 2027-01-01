@@ -9,6 +9,8 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -28,14 +30,45 @@ jobs:
           chmod +x gradlew
           ./gradlew testDebugUnitTest testReleaseUnitTest assembleDebug assembleRelease --no-daemon
 
+      - name: Stage APK downloads
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/Refind-beta-android.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk dist/Refind-beta-unsigned.apk
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Refind-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: dist/Refind-beta-android.apk
 
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
           name: Refind-Release-APK
-          path: app/build/outputs/apk/release/*.apk
+          path: dist/Refind-beta-unsigned.apk
+
+      - name: Publish Beta Pre-Release APK
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          NOTES="Latest automated **In-Development Beta** build from commit \`$SHORT_SHA\`. Download **Refind-beta-android.apk** directly to install or update in-place on Android."
+          if gh release view beta-latest >/dev/null 2>&1; then
+            gh release upload beta-latest \
+              dist/Refind-beta-android.apk \
+              dist/Refind-beta-unsigned.apk \
+              --clobber
+            gh release edit beta-latest \
+              --prerelease \
+              --title "Refind v0.4.0-beta (In Development)" \
+              --notes "$NOTES"
+          else
+            gh release create beta-latest \
+              dist/Refind-beta-android.apk \
+              dist/Refind-beta-unsigned.apk \
+              --prerelease \
+              --title "Refind v0.4.0-beta (In Development)" \
+              --notes "$NOTES"
+          fi

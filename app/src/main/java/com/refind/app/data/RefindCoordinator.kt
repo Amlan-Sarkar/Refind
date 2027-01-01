@@ -116,6 +116,52 @@ class RefindCoordinator(private val appContext: Context) {
         }
     }
 
+    suspend fun exportEncryptedBackup(destUri: Uri, passphrase: String): Int = withContext(Dispatchers.IO) {
+        val docs = db.getAllDocumentsForBackup()
+        val entries = docs.map { doc ->
+            val rawBytes = if (doc.treeUri == SharedVaultStore.VAULT_TREE_ID) {
+                val parsed = Uri.parse(doc.docUri)
+                if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
+                    runCatching {
+                        val f = File(parsed.path!!)
+                        if (f.exists() && f.length() <= 15L * 1024L * 1024L) f.readBytes() else null
+                    }.getOrNull()
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+            VaultBackupEntry(document = doc, vaultFileBytes = rawBytes)
+        }
+        appContext.contentResolver.openOutputStream(destUri)?.use { out ->
+            VaultBackupManager.exportEncrypted(entries, passphrase, out)
+        } ?: error("Unable to open backup destination")
+        entries.size
+    }
+
+    suspend fun importEncryptedBackup(sourceUri: Uri, passphrase: String): Int = withContext(Dispatchers.IO) {
+        val entries = appContext.contentResolver.openInputStream(sourceUri)?.use { input ->
+            VaultBackupManager.importEncrypted(input, passphrase)
+        } ?: error("Unable to read backup file")
+
+        val vaultDir = File(appContext.filesDir, "shared_vault").apply { mkdirs() }
+        var restored = 0
+        for (entry in entries) {
+            var doc = entry.document
+            val fileBytes = entry.vaultFileBytes
+            if (doc.treeUri == SharedVaultStore.VAULT_TREE_ID && fileBytes != null) {
+                val safeName = doc.fileName.replace(Regex("""[^\w.\- ]"""), "_").ifBlank { "restored_item" }
+                val destFile = File(vaultDir, "${System.currentTimeMillis()}_$safeName")
+                destFile.writeBytes(fileBytes)
+                doc = doc.copy(docUri = Uri.fromFile(destFile).toString())
+            }
+            db.upsertDocument(doc)
+            restored += 1
+        }
+        restored
+    }
+
     fun groupResults(matches: List<SearchMatch>): List<DocumentGroup> {
         return matches
             .groupBy { it.document.groupKey.ifBlank { it.document.categoryHint.lowercase(Locale.ROOT) } }

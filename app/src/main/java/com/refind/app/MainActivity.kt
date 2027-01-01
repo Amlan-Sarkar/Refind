@@ -56,6 +56,8 @@ class MainActivity : FragmentActivity() {
                     onScanNow = { viewModel.triggerImmediateScan(forceReindex = false) },
                     onForceReindex = { viewModel.triggerImmediateScan(forceReindex = true) },
                     onClearIndex = viewModel::clearAllIndex,
+                    onExportBackup = viewModel::exportEncryptedVault,
+                    onImportBackup = viewModel::importEncryptedVault,
                     onToggleAutoSync = viewModel::setAutoSyncEnabled,
                     onToggleVaultLock = viewModel::setVaultLockEnabled,
                     onUnlockVault = ::authenticateAndUnlock,

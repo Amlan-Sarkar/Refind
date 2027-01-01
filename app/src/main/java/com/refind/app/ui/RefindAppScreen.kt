@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -81,9 +82,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.refind.app.BuildConfig
 import com.refind.app.R
 import com.refind.app.model.DocCategory
 import com.refind.app.model.DocumentGroup
@@ -119,6 +122,8 @@ fun RefindAppScreen(
     onScanNow: () -> Unit,
     onForceReindex: () -> Unit,
     onClearIndex: () -> Unit,
+    onExportBackup: (Uri, String) -> Unit,
+    onImportBackup: (Uri, String) -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onToggleVaultLock: (Boolean) -> Unit,
     onUnlockVault: () -> Unit,
@@ -134,10 +139,34 @@ fun RefindAppScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
+    var pendingBackupUri by remember { mutableStateOf<Uri?>(null) }
+    var backupIsExport by remember { mutableStateOf(true) }
+    var backupPassphrase by remember { mutableStateOf("") }
+
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) onAddFolder(uri)
+    }
+
+    val backupExportPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) {
+            backupIsExport = true
+            backupPassphrase = ""
+            pendingBackupUri = uri
+        }
+    }
+
+    val backupImportPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            backupIsExport = false
+            backupPassphrase = ""
+            pendingBackupUri = uri
+        }
     }
 
     val voiceLauncher = rememberLauncherForActivityResult(
@@ -167,11 +196,28 @@ fun RefindAppScreen(
                 ),
                 title = {
                     Column {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "BETA",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -388,9 +434,73 @@ fun RefindAppScreen(
                 onOpenFoldersSheet(false)
                 onForceReindex()
             },
+            onExportBackupClick = {
+                onOpenFoldersSheet(false)
+                backupExportPicker.launch("refind-vault-backup.rfbk")
+            },
+            onImportBackupClick = {
+                onOpenFoldersSheet(false)
+                backupImportPicker.launch(arrayOf("*/*"))
+            },
             onClearIndex = onClearIndex,
             onToggleAutoSync = onToggleAutoSync,
             onToggleVaultLock = onToggleVaultLock
+        )
+    }
+
+    pendingBackupUri?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingBackupUri = null },
+            title = {
+                Text(
+                    text = if (backupIsExport) "Encrypt Vault Backup" else "Decrypt & Restore Backup",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (backupIsExport) {
+                            "Choose a passphrase (min 4 characters) to encrypt your index metadata, pins, notes, and Shared Vault files locally with AES-256-GCM."
+                        } else {
+                            "Enter the passphrase used when creating this encrypted Refind backup."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = backupPassphrase,
+                        onValueChange = { backupPassphrase = it },
+                        label = { Text("Passphrase") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = backupPassphrase.length >= 4,
+                    onClick = {
+                        val pass = backupPassphrase
+                        pendingBackupUri = null
+                        backupPassphrase = ""
+                        if (backupIsExport) {
+                            onExportBackup(uri, pass)
+                        } else {
+                            onImportBackup(uri, pass)
+                        }
+                    }
+                ) {
+                    Text(if (backupIsExport) "Export" else "Restore")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBackupUri = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 
@@ -997,6 +1107,8 @@ private fun WatchedFoldersSheet(
     onAddFolder: () -> Unit,
     onRemoveFolder: (String) -> Unit,
     onForceReindex: () -> Unit,
+    onExportBackupClick: () -> Unit,
+    onImportBackupClick: () -> Unit,
     onClearIndex: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onToggleVaultLock: (Boolean) -> Unit
@@ -1007,12 +1119,24 @@ private fun WatchedFoldersSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 26.dp)
+                .verticalScroll(rememberScrollState())
         ) {
-            Text(
-                text = "Watched Folders & Privacy",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Watched Folders & Privacy",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "v${BuildConfig.VERSION_NAME} · In Dev",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
             Text(
                 text = "Indexed text stays in app-private SQLite with zero network permissions and cloud backup disabled.",
                 style = MaterialTheme.typography.bodySmall,
@@ -1144,6 +1268,27 @@ private fun WatchedFoldersSheet(
                     Text("Re-index All")
                 }
             }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onExportBackupClick,
+                    enabled = state.totalIndexedCount > 0,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Export Backup")
+                }
+                OutlinedButton(
+                    onClick = onImportBackupClick,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Restore Backup")
+                }
+            }
+
             if (state.totalIndexedCount > 0 || state.watchedFolders.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 TextButton(

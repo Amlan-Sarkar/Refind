@@ -1,11 +1,17 @@
 package com.refind.app.search
 
+import com.refind.app.data.VaultBackupEntry
+import com.refind.app.data.VaultBackupManager
 import com.refind.app.model.FileKind
 import com.refind.app.model.IndexedDocument
 import com.refind.app.model.SortMode
 import com.refind.app.ui.RefindViewModel
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class RefindSearchTests {
@@ -232,6 +238,50 @@ class RefindSearchTests {
             assertTrue("Expected portrait match for '$queryWord'", ranked.isNotEmpty())
             assertEquals("Expected portraitDoc first for '$queryWord'", 30L, ranked.first().document.id)
             assertTrue(ranked.first().matchReason.contains("Visual"))
+        }
+    }
+
+    @Test
+    fun vaultBackupManagerEncryptsAndRestoresEntriesSafely() {
+        val sampleBytes = byteArrayOf(1, 2, 3, 4, 42, -5)
+        val entry = VaultBackupEntry(
+            document = IndexedDocument(
+                id = 55L,
+                docUri = "file:///shared_vault/123_bill.png",
+                treeUri = "refind://shared-vault",
+                fileName = "123_bill.png",
+                mimeType = "image/png",
+                fileKind = FileKind.SCREENSHOT,
+                sizeBytes = sampleBytes.size.toLong(),
+                modifiedAt = 1_755_200_000_000L,
+                indexedAt = 1_755_200_100_000L,
+                extractedText = "BESCOM Bill Rs 1420",
+                entities = listOf("Rs 1420"),
+                visualTags = listOf("Screenshot", "Document"),
+                categoryHint = "Receipts & Bills",
+                groupKey = "receipts & bills:electricity",
+                isPinned = true,
+                userNote = "Home electricity account"
+            ),
+            vaultFileBytes = sampleBytes
+        )
+
+        val out = ByteArrayOutputStream()
+        VaultBackupManager.exportEncrypted(listOf(entry), "super-secret-pass", out)
+        val encrypted = out.toByteArray()
+
+        val restored = VaultBackupManager.importEncrypted(ByteArrayInputStream(encrypted), "super-secret-pass")
+        assertEquals(1, restored.size)
+        assertEquals("Home electricity account", restored.first().document.userNote)
+        assertTrue(restored.first().document.isPinned)
+        assertEquals(listOf("Screenshot", "Document"), restored.first().document.visualTags)
+        assertArrayEquals(sampleBytes, restored.first().vaultFileBytes)
+
+        try {
+            VaultBackupManager.importEncrypted(ByteArrayInputStream(encrypted), "wrong-pass")
+            fail("Expected AEAD decryption failure on wrong passphrase")
+        } catch (_: Exception) {
+            // Expected tampered / wrong-key rejection
         }
     }
 }

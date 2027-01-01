@@ -231,6 +231,45 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun exportEncryptedVault(destUri: Uri, passphrase: String) {
+        viewModelScope.launch {
+            runCatching { coordinator.exportEncryptedVault(destUri, passphrase) }
+                .onSuccess { count ->
+                    _uiState.update {
+                        it.copy(statusNote = "Exported encrypted backup ($count indexed items).")
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(statusNote = err.localizedMessage ?: "Failed to export encrypted backup.")
+                    }
+                }
+        }
+    }
+
+    fun importEncryptedVault(sourceUri: Uri, passphrase: String) {
+        viewModelScope.launch {
+            runCatching { coordinator.importEncryptedVault(sourceUri, passphrase) }
+                .onSuccess { count ->
+                    refreshOverviewAndSearch()
+                    _uiState.update {
+                        it.copy(statusNote = "Restored $count item(s) from encrypted backup.")
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            statusNote = if (err.javaClass.simpleName.contains("AEAD", ignoreCase = true)) {
+                                "Wrong passphrase or corrupted backup file."
+                            } else {
+                                err.localizedMessage ?: "Failed to restore backup."
+                            }
+                        )
+                    }
+                }
+        }
+    }
+
     fun setAutoSyncEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(PREF_AUTO_SYNC, enabled).apply()
         _uiState.update { it.copy(autoSyncEnabled = enabled) }
