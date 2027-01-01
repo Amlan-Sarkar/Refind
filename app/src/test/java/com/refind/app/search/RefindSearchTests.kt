@@ -2,6 +2,8 @@ package com.refind.app.search
 
 import com.refind.app.model.FileKind
 import com.refind.app.model.IndexedDocument
+import com.refind.app.model.SortMode
+import com.refind.app.ui.RefindViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -130,5 +132,61 @@ class RefindSearchTests {
 
         assertEquals(1, ranked.size)
         assertTrue(ranked.first().matchReason.isNotBlank())
+    }
+
+    @Test
+    fun hybridRankerMatchesPersonalNoteAndOrdersPinnedAndNewest() {
+        val olderPinned = IndexedDocument(
+            id = 20L,
+            docUri = "content://doc/20",
+            treeUri = "content://tree/1",
+            fileName = "IMG_0012.png",
+            mimeType = "image/png",
+            fileKind = FileKind.SCREENSHOT,
+            sizeBytes = 64_000L,
+            modifiedAt = 1_750_000_000_000L,
+            indexedAt = 1_750_000_100_000L,
+            extractedText = "SSID HOME_5G WPA2 Key 88192011",
+            isPinned = true,
+            userNote = "Mom router guest wifi"
+        )
+        val newerRegular = IndexedDocument(
+            id = 21L,
+            docUri = "content://doc/21",
+            treeUri = "content://tree/1",
+            fileName = "IMG_0099.png",
+            mimeType = "image/png",
+            fileKind = FileKind.SCREENSHOT,
+            sizeBytes = 70_000L,
+            modifiedAt = 1_755_000_000_000L,
+            indexedAt = 1_755_000_100_000L,
+            extractedText = "Office guest wifi login instructions",
+            isPinned = false,
+            userNote = ""
+        )
+
+        val parsed = QueryProcessor.parse("mom router")
+        val byNote = HybridRanker.rank(parsed, listOf(olderPinned, newerRegular), nowMillis = 1_755_300_000_000L)
+        assertEquals(1, byNote.size)
+        assertEquals(20L, byNote.first().document.id)
+        assertTrue(byNote.first().matchReason.contains("Pinned"))
+
+        val newestFirst = HybridRanker.rank(
+            QueryProcessor.parse(""),
+            listOf(olderPinned, newerRegular),
+            sortMode = SortMode.NEWEST
+        )
+        assertEquals(21L, newestFirst.first().document.id)
+    }
+
+    @Test
+    fun mergeRecentQueriesDeduplicatesAndCapsAtFive() {
+        val updated = RefindViewModel.mergeRecentQueries(
+            existing = listOf("electricity bill", "warranty", "pan card", "flight pnr", "rent receipt"),
+            candidate = "Warranty"
+        )
+        assertEquals(5, updated.size)
+        assertEquals("Warranty", updated.first())
+        assertEquals(1, updated.count { it.equals("warranty", ignoreCase = true) })
     }
 }

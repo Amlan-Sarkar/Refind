@@ -15,8 +15,10 @@ import com.refind.app.data.RefindCoordinator
 import com.refind.app.indexer.VaultSyncJob
 import com.refind.app.model.DocCategory
 import com.refind.app.model.DocumentGroup
+import com.refind.app.model.IndexedDocument
 import com.refind.app.model.ScanProgress
 import com.refind.app.model.SearchMatch
+import com.refind.app.model.SortMode
 import com.refind.app.model.WatchedFolder
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -30,10 +32,15 @@ import java.util.concurrent.TimeUnit
 data class RefindUiState(
     val query: String = "",
     val selectedCategory: DocCategory = DocCategory.ALL,
+    val sortMode: SortMode = SortMode.RELEVANCE,
     val groupedView: Boolean = false,
     val autoSyncEnabled: Boolean = false,
+    val vaultLockEnabled: Boolean = false,
+    val isVaultUnlocked: Boolean = true,
     val watchedFolders: List<WatchedFolder> = emptyList(),
     val totalIndexedCount: Int = 0,
+    val sharedVaultCount: Int = 0,
+    val recentQueries: List<String> = emptyList(),
     val scanProgress: ScanProgress = ScanProgress(),
     val results: List<SearchMatch> = emptyList(),
     val groups: List<DocumentGroup> = emptyList(),
@@ -48,8 +55,15 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
     private val workManager = WorkManager.getInstance(application.applicationContext)
     private val prefs = application.getSharedPreferences("refind_prefs", Context.MODE_PRIVATE)
 
+    private val initialLockEnabled = prefs.getBoolean(PREF_VAULT_LOCK, false)
+
     private val _uiState = MutableStateFlow(
-        RefindUiState(autoSyncEnabled = prefs.getBoolean(PREF_AUTO_SYNC, false))
+        RefindUiState(
+            autoSyncEnabled = prefs.getBoolean(PREF_AUTO_SYNC, false),
+            vaultLockEnabled = initialLockEnabled,
+            isVaultUnlocked = !initialLockEnabled,
+            recentQueries = loadRecentQueries()
+        )
     )
     val uiState: StateFlow<RefindUiState> = _uiState.asStateFlow()
 
@@ -67,11 +81,37 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
         searchJob = viewModelScope.launch {
             delay(140)
             runSearch()
+            val trimmed = newQuery.trim()
+            if (trimmed.length >= 3 && _uiState.value.results.isNotEmpty()) {
+                recordRecentQuery(trimmed)
+            }
         }
+    }
+
+    fun commitSearchQuery(queryText: String) {
+        val trimmed = queryText.trim()
+        if (trimmed.length >= 2) {
+            recordRecentQuery(trimmed)
+        }
+    }
+
+    fun clearRecentQueries() {
+        prefs.edit().remove(PREF_RECENT_QUERIES).apply()
+        _uiState.update { it.copy(recentQueries = emptyList()) }
     }
 
     fun onSelectCategory(category: DocCategory) {
         _uiState.update { it.copy(selectedCategory = category) }
+        viewModelScope.launch { runSearch() }
+    }
+
+    fun toggleSortMode() {
+        val next = if (_uiState.value.sortMode == SortMode.RELEVANCE) {
+            SortMode.NEWEST
+        } else {
+            SortMode.RELEVANCE
+        }
+        _uiState.update { it.copy(sortMode = next) }
         viewModelScope.launch { runSearch() }
     }
 
@@ -89,6 +129,68 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearStatusNote() {
         _uiState.update { it.copy(statusNote = null) }
+    }
+
+    fun setVaultLockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(PREF_VAULT_LOCK, enabled).apply()
+        _uiState.update {
+            it.copy(
+                vaultLockEnabled = enabled,
+                isVaultUnlocked = true,
+                statusNote = if (enabled) {
+                    "App Lock enabled for future launches."
+                } else {
+                    "App Lock disabled."
+                }
+            )
+        }
+    }
+
+    fun unlockVault() {
+        _uiState.update { it.copy(isVaultUnlocked = true) }
+    }
+
+    fun lockVaultIfEnabled() {
+        if (_uiState.value.vaultLockEnabled) {
+            _uiState.update { it.copy(isVaultUnlocked = false, previewMatch = null) }
+        }
+    }
+
+    fun togglePin(doc: IndexedDocument) {
+        val target = !doc.isPinned
+        viewModelScope.launch {
+            coordinator.togglePin(doc.id, target)
+            refreshOverviewAndSearch()
+            syncPreviewDoc(doc.id) { it.copy(isPinned = target) }
+            _uiState.update {
+                it.copy(statusNote = if (target) "Pinned to top." else "Removed pin.")
+            }
+        }
+    }
+
+    fun saveUserNote(doc: IndexedDocument, rawNote: String) {
+        val clean = rawNote.trim().take(280)
+        viewModelScope.launch {
+            coordinator.saveUserNote(doc.id, clean)
+            refreshOverviewAndSearch()
+            syncPreviewDoc(doc.id) { it.copy(userNote = clean) }
+            _uiState.update {
+                it.copy(
+                    statusNote = if (clean.isBlank()) "Memory note cleared." else "Saved local memory note."
+                )
+            }
+        }
+    }
+
+    fun deleteDocument(doc: IndexedDocument) {
+        viewModelScope.launch {
+            coordinator.removeDocument(doc)
+            if (_uiState.value.previewMatch?.document?.id == doc.id) {
+                _uiState.update { it.copy(previewMatch = null) }
+            }
+            refreshOverviewAndSearch()
+            _uiState.update { it.copy(statusNote = "Removed ${doc.fileName} from Refind.") }
+        }
     }
 
     fun addFolder(treeUri: Uri) {
@@ -227,20 +329,61 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val folders = coordinator.listFolders()
             val count = coordinator.totalIndexedCount()
-            _uiState.update { it.copy(watchedFolders = folders, totalIndexedCount = count) }
+            val vaultCount = coordinator.sharedVaultCount()
+            _uiState.update {
+                it.copy(
+                    watchedFolders = folders,
+                    totalIndexedCount = count,
+                    sharedVaultCount = vaultCount
+                )
+            }
             runSearch()
         }
     }
 
     private suspend fun runSearch() {
         val state = _uiState.value
-        val matches = coordinator.search(state.query, state.selectedCategory)
+        val matches = coordinator.search(state.query, state.selectedCategory, state.sortMode)
         val grouped = coordinator.groupResults(matches)
         _uiState.update { it.copy(results = matches, groups = grouped) }
     }
 
+    private fun syncPreviewDoc(docId: Long, transform: (IndexedDocument) -> IndexedDocument) {
+        _uiState.update { state ->
+            val current = state.previewMatch
+            if (current != null && current.document.id == docId) {
+                state.copy(previewMatch = current.copy(document = transform(current.document)))
+            } else {
+                state
+            }
+        }
+    }
+
+    private fun recordRecentQuery(query: String) {
+        val updated = mergeRecentQueries(_uiState.value.recentQueries, query)
+        prefs.edit().putString(PREF_RECENT_QUERIES, updated.joinToString(QUERY_SEP)).apply()
+        _uiState.update { it.copy(recentQueries = updated) }
+    }
+
+    private fun loadRecentQueries(): List<String> {
+        val raw = prefs.getString(PREF_RECENT_QUERIES, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(QUERY_SEP).map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_RECENT_QUERIES)
+    }
+
     companion object {
         private const val PREF_AUTO_SYNC = "auto_sync_enabled"
+        private const val PREF_VAULT_LOCK = "vault_lock_enabled"
+        private const val PREF_RECENT_QUERIES = "recent_queries"
         private const val PERIODIC_WORK_NAME = "refind_periodic_sync"
+        private const val QUERY_SEP = "\u001F"
+        private const val MAX_RECENT_QUERIES = 5
+
+        internal fun mergeRecentQueries(existing: List<String>, candidate: String): List<String> {
+            val clean = candidate.trim()
+            if (clean.length < 2) return existing.take(MAX_RECENT_QUERIES)
+            return (listOf(clean) + existing.filterNot { it.equals(clean, ignoreCase = true) })
+                .take(MAX_RECENT_QUERIES)
+        }
     }
 }

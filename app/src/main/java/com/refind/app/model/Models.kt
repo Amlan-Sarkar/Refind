@@ -8,12 +8,18 @@ enum class FileKind(val label: String) {
 
 enum class DocCategory(val label: String) {
     ALL("All"),
+    PINNED("Pinned"),
     RECEIPTS_BILLS("Receipts & Bills"),
     IDS_FORMS("IDs & Forms"),
     TICKETS("Tickets & Passes"),
     NOTES_ADDRESSES("Notes & Addresses"),
     SCREENSHOTS("Screenshots"),
     PDFS("PDFs")
+}
+
+enum class SortMode(val label: String) {
+    RELEVANCE("Relevance"),
+    NEWEST("Newest")
 }
 
 data class WatchedFolder(
@@ -39,7 +45,9 @@ data class IndexedDocument(
     val entities: List<String> = emptyList(),
     val categoryHint: String = "Documents",
     val groupKey: String = "",
-    val ocrStatus: String = "OK"
+    val ocrStatus: String = "OK",
+    val isPinned: Boolean = false,
+    val userNote: String = ""
 )
 
 data class SearchMatch(

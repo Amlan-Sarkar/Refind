@@ -8,11 +8,12 @@ Refind watches only user-selected folders and files explicitly shared into its p
 
 ---
 
-## Privacy Guarantees
+## Privacy & Security Guarantees
 
 - **Zero Network Permissions:** `android.permission.INTERNET` and `ACCESS_NETWORK_STATE` are stripped from the merged app manifest (`tools:node="remove"`).
 - **Cloud Backup Disabled:** `allowBackup="false"` and backup extraction rules exclude SQLite databases and internal storage from cloud sync.
-- **Scoped Folder & Share Vault Access:** Uses Android Storage Access Framework (`OpenDocumentTree`) plus an app-private `shared_vault/` store exposed only via `FileProvider` for external opening.
+- **Scoped Folder & Share Vault Access:** Uses Android Storage Access Framework (`OpenDocumentTree`) plus an app-private `shared_vault/` store exposed only via `FileProvider` for external viewing or sharing.
+- **Optional Biometric / Device Lock:** Users can gate Refind behind `BiometricPrompt` (fingerprint, face, or device PIN/pattern) from the Privacy & Folders sheet.
 
 ---
 
@@ -21,10 +22,12 @@ Refind watches only user-selected folders and files explicitly shared into its p
 | Layer | Technology |
 | :--- | :--- |
 | **UI & Media** | Kotlin + Jetpack Compose (Material 3), pinch/double-tap zoomable image preview, scrollable `PdfRenderer` page preview |
-| **Local Index** | SQLite FTS5 (`unicode61` tokenizer, automatic FTS4 fallback on legacy OEMs) |
+| **Vault Lock** | AndroidX `BiometricPrompt` (`BIOMETRIC_WEAK` / `DEVICE_CREDENTIAL`) via [VaultLockOverlay.kt](app/src/main/java/com/refind/app/ui/VaultLockOverlay.kt) |
+| **Local Index** | SQLite FTS5 v2 (`unicode61` tokenizer, automatic FTS4 fallback), non-destructive migration preserving pins & notes |
+| **Organization & Notes** | Star/Pin important docs, attach searchable local memory notes (`userNote`), filter by `Pinned`, sort by `Relevance` or `Newest`, recent search history |
 | **Image OCR** | Google ML Kit Text Recognition (`Latin` + `Devanagari` offline scripts) |
 | **PDF Extraction** | `PdfBox-Android` for digital PDFs + `PdfRenderer` + ML Kit OCR fallback for scanned PDFs |
-| **Share Ingestion** | `ACTION_SEND` / `ACTION_SEND_MULTIPLE` receiver storing shared images & PDFs in `SharedVaultStore` |
+| **Share In & Out** | `ACTION_SEND` / `ACTION_SEND_MULTIPLE` receiver into `SharedVaultStore` + `FileProvider` Share-out action |
 | **Background Sync** | Toggleable `WorkManager` (`VaultSyncJob`, 6-hour periodic schedule) + incremental `(modifiedAt, sizeBytes)` skip tracking |
 | **Voice Queries** | Android `RecognizerIntent` (`EXTRA_PREFER_OFFLINE = true`) with on-device engine support |
 | **Semantic & Smart Cues** | Pure-Kotlin `ConceptSemanticEngine` (character-trigram cosine + life-admin concept clusters), `"Why it matched"` pills (`matchReason`), offline `EntityExtractor`, and `HybridRanker` |
@@ -37,19 +40,19 @@ Refind watches only user-selected folders and files explicitly shared into its p
 Refind/
 ├── .github/workflows/ci.yml              # GitHub Actions unit tests + Debug & Release APKs
 ├── app/src/main/
-│   ├── AndroidManifest.xml               # Zero-network manifest, Share filters & FileProvider
+│   ├── AndroidManifest.xml               # Zero-network manifest, Share filters, Biometric & FileProvider
 │   ├── res/
 │   │   ├── drawable/                     # Adaptive icon background & vector foreground
 │   │   ├── mipmap-*/                     # Adaptive launcher icon & legacy PNG fallbacks
 │   │   ├── values/strings.xml            # Centralized display name (easy to rebrand)
 │   │   └── xml/file_paths.xml            # FileProvider paths for shared_vault/
 │   └── java/com/refind/app/
-│       ├── MainActivity.kt               # Compose host, Share intent receiver & FileProvider open
-│       ├── model/Models.kt               # Document, Folder, Group & SearchMatch (matchReason)
+│       ├── MainActivity.kt               # FragmentActivity host, BiometricPrompt, Share in/out
+│       ├── model/Models.kt               # Document (isPinned, userNote), SortMode, Group & SearchMatch
 │       ├── data/
-│       │   ├── IndexDatabaseHelper.kt    # Local SQLite + FTS5/FTS4 engine
+│       │   ├── IndexDatabaseHelper.kt    # Local SQLite + FTS5/FTS4 engine (v2 non-destructive schema)
 │       │   ├── SharedVaultStore.kt       # Private app storage importer for shared files
-│       │   └── RefindCoordinator.kt      # Folder & vault indexing, search & auto-grouping
+│       │   └── RefindCoordinator.kt      # Folder & vault indexing, pins/notes, search & grouping
 │       ├── indexer/
 │       │   ├── FolderScanner.kt          # Incremental SAF tree traversal & pruning
 │       │   └── VaultSyncJob.kt           # WorkManager background indexer
@@ -60,16 +63,17 @@ Refind/
 │       │   ├── EntityExtractor.kt        # Amounts, IDs, categories & group keys
 │       │   ├── ConceptSemanticEngine.kt  # Trigram cosine & domain concept clusters
 │       │   ├── QueryProcessor.kt         # Conversational filler removal & synonyms
-│       │   └── HybridRanker.kt           # Multi-field scoring, conceptual boost & match reasons
+│       │   └── HybridRanker.kt           # Multi-field scoring (notes/cues/filename), pins & sort modes
 │       ├── voice/
 │       │   └── AudioQueryLauncher.kt     # Offline-preferred speech input helper
 │       └── ui/
-│           ├── RefindViewModel.kt        # Search state, auto-sync pref & Share ingestion
-│           ├── RefindAppScreen.kt        # Search UI, match pills, filters & folder sheets
+│           ├── RefindViewModel.kt        # Search state, recent queries, vault lock, pins & notes
+│           ├── RefindAppScreen.kt        # Search UI, sort/group chips, preview notes & privacy sheet
 │           ├── MediaPreviewers.kt        # Zoomable image viewer & scrollable PDF page viewer
+│           ├── VaultLockOverlay.kt       # Biometric / device credential lock screen
 │           └── theme/Theme.kt            # Obsidian dark / clean light Material 3 theme
 └── app/src/test/java/com/refind/app/search/
-    └── RefindSearchTests.kt              # Pure-JVM JUnit tests for entities, concepts & ranking
+    └── RefindSearchTests.kt              # Pure-JVM JUnit tests for entities, notes, pins & ranking
 ```
 
 ---

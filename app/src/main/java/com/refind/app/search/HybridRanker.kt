@@ -2,6 +2,7 @@ package com.refind.app.search
 
 import com.refind.app.model.IndexedDocument
 import com.refind.app.model.SearchMatch
+import com.refind.app.model.SortMode
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
@@ -16,19 +17,26 @@ object HybridRanker {
     fun rank(
         query: ParsedQuery,
         candidates: List<IndexedDocument>,
+        sortMode: SortMode = SortMode.RELEVANCE,
         nowMillis: Long = System.currentTimeMillis()
     ): List<SearchMatch> {
         if (query.coreTokens.isEmpty() && query.formatHint == null) {
-            return candidates
-                .sortedByDescending { it.modifiedAt }
-                .map { doc ->
-                    SearchMatch(
-                        document = doc,
-                        score = 1.0,
-                        snippet = buildFallbackSnippet(doc.extractedText),
-                        matchedTerms = emptyList()
-                    )
-                }
+            val sorted = when (sortMode) {
+                SortMode.RELEVANCE -> candidates.sortedWith(
+                    compareByDescending<IndexedDocument> { it.isPinned }
+                        .thenByDescending { it.modifiedAt }
+                )
+                SortMode.NEWEST -> candidates.sortedByDescending { it.modifiedAt }
+            }
+            return sorted.map { doc ->
+                SearchMatch(
+                    document = doc,
+                    score = if (doc.isPinned) 2.0 else 1.0,
+                    snippet = doc.userNote.ifBlank { buildFallbackSnippet(doc.extractedText) },
+                    matchedTerms = emptyList(),
+                    matchReason = if (doc.isPinned) "Pinned" else ""
+                )
+            }
         }
 
         val results = ArrayList<SearchMatch>(candidates.size)
@@ -36,6 +44,7 @@ object HybridRanker {
         for (doc in candidates) {
             val fileLower = doc.fileName.lowercase(Locale.ROOT)
             val entityLower = doc.entities.joinToString(" ").lowercase(Locale.ROOT)
+            val noteLower = doc.userNote.lowercase(Locale.ROOT)
             val catLower = doc.categoryHint.lowercase(Locale.ROOT)
             val bodyLower = doc.extractedText.lowercase(Locale.ROOT)
             val bodyWords = bodyLower
@@ -47,7 +56,7 @@ object HybridRanker {
             val matchedTerms = LinkedHashSet<String>()
 
             if (query.exactPhrase.isNotEmpty() &&
-                (query.exactPhrase in bodyLower || query.exactPhrase in fileLower)
+                (query.exactPhrase in bodyLower || query.exactPhrase in fileLower || query.exactPhrase in noteLower)
             ) {
                 score += 12.0
             }
@@ -59,12 +68,18 @@ object HybridRanker {
             var directTokenHits = 0
             var matchedFile = false
             var matchedCue = false
+            var matchedNote = false
             for (token in query.coreTokens) {
                 var hitThisToken = false
                 if (token in fileLower) {
                     score += 7.0
                     hitThisToken = true
                     matchedFile = true
+                }
+                if (token in noteLower) {
+                    score += 6.5
+                    hitThisToken = true
+                    matchedNote = true
                 }
                 if (token in entityLower) {
                     score += 6.0
@@ -104,7 +119,7 @@ object HybridRanker {
 
             var synonymHits = 0
             for (syn in query.expandedTerms) {
-                if (syn in bodyWords || syn in fileLower || syn in catLower) {
+                if (syn in bodyWords || syn in fileLower || syn in catLower || syn in noteLower) {
                     score += 1.6
                     synonymHits += 1
                     if (matchedTerms.size < 6) matchedTerms += syn
@@ -113,7 +128,7 @@ object HybridRanker {
 
             val conceptResult = ConceptSemanticEngine.score(
                 query = query,
-                documentText = doc.extractedText,
+                documentText = "${doc.userNote} ${doc.extractedText}",
                 fileName = doc.fileName,
                 categoryHint = doc.categoryHint
             )
@@ -129,12 +144,23 @@ object HybridRanker {
 
             if (!hasMeaningfulMatch) continue
 
+            if (doc.isPinned) {
+                score += 1.5
+            }
+
             // Gentle recency tie-breaker (up to +0.5 for very recent files)
             val ageDays = ((nowMillis - doc.modifiedAt).coerceAtLeast(0L) / 86_400_000.0)
             score += 0.5 / (1.0 + ageDays / 30.0)
 
-            val snippet = buildContextSnippet(doc.extractedText, matchedTerms.toList())
+            val snippetSource = if (matchedNote && doc.userNote.isNotBlank()) {
+                "${doc.userNote} — ${doc.extractedText}"
+            } else {
+                doc.extractedText
+            }
+            val snippet = buildContextSnippet(snippetSource, matchedTerms.toList())
             val reason = buildMatchReason(
+                isPinned = doc.isPinned,
+                matchedNote = matchedNote,
                 matchedFile = matchedFile,
                 matchedCue = matchedCue,
                 directHits = directTokenHits,
@@ -150,10 +176,16 @@ object HybridRanker {
             )
         }
 
-        return results.sortedWith(
-            compareByDescending<SearchMatch> { it.score }
-                .thenByDescending { it.document.modifiedAt }
-        )
+        return when (sortMode) {
+            SortMode.RELEVANCE -> results.sortedWith(
+                compareByDescending<SearchMatch> { it.score }
+                    .thenByDescending { it.document.modifiedAt }
+            )
+            SortMode.NEWEST -> results.sortedWith(
+                compareByDescending<SearchMatch> { it.document.modifiedAt }
+                    .thenByDescending { it.score }
+            )
+        }
     }
 
     internal fun buildContextSnippet(text: String, matchedTerms: List<String>, maxLen: Int = 155): String {
@@ -203,18 +235,22 @@ object HybridRanker {
     }
 
     private fun buildMatchReason(
+        isPinned: Boolean,
+        matchedNote: Boolean,
         matchedFile: Boolean,
         matchedCue: Boolean,
         directHits: Int,
         concepts: List<String>,
         formatMatched: Boolean
     ): String {
-        val parts = ArrayList<String>(3)
+        val parts = ArrayList<String>(4)
+        if (isPinned) parts += "Pinned"
+        if (matchedNote) parts += "Note"
         if (matchedCue) parts += "Cue"
         if (matchedFile) parts += "Filename"
-        if (directHits > 0 && !matchedFile && !matchedCue) parts += "Content"
+        if (directHits > 0 && !matchedFile && !matchedCue && !matchedNote) parts += "Content"
         if (concepts.isNotEmpty()) parts += concepts.first()
         if (formatMatched) parts += "Format"
-        return parts.take(2).joinToString(" · ")
+        return parts.distinct().take(2).joinToString(" · ")
     }
 }

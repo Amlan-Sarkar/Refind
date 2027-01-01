@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
@@ -37,8 +38,10 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -62,7 +65,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,7 +88,9 @@ import com.refind.app.R
 import com.refind.app.model.DocCategory
 import com.refind.app.model.DocumentGroup
 import com.refind.app.model.FileKind
+import com.refind.app.model.IndexedDocument
 import com.refind.app.model.SearchMatch
+import com.refind.app.model.SortMode
 import com.refind.app.voice.AudioQueryLauncher
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -100,17 +108,26 @@ private val SAMPLE_CUES = listOf(
 fun RefindAppScreen(
     state: RefindUiState,
     onQueryChange: (String) -> Unit,
+    onCommitQuery: (String) -> Unit,
+    onClearRecentQueries: () -> Unit,
     onSelectCategory: (DocCategory) -> Unit,
+    onToggleSortMode: () -> Unit,
     onToggleGrouped: () -> Unit,
     onAddFolder: (Uri) -> Unit,
     onRemoveFolder: (String) -> Unit,
     onScanNow: () -> Unit,
     onClearIndex: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
+    onToggleVaultLock: (Boolean) -> Unit,
+    onUnlockVault: () -> Unit,
+    onTogglePin: (IndexedDocument) -> Unit,
+    onSaveNote: (IndexedDocument, String) -> Unit,
+    onDeleteDoc: (IndexedDocument) -> Unit,
     onOpenPreview: (SearchMatch?) -> Unit,
     onOpenFoldersSheet: (Boolean) -> Unit,
     onDismissStatus: () -> Unit,
-    onOpenExternal: (String, String) -> Unit
+    onOpenExternal: (String, String) -> Unit,
+    onShareExternal: (String, String, String) -> Unit
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -243,6 +260,13 @@ fun RefindAppScreen(
             ) {
                 item {
                     FilterChip(
+                        selected = state.sortMode == SortMode.NEWEST,
+                        onClick = onToggleSortMode,
+                        label = { Text("Sort: ${state.sortMode.label}") }
+                    )
+                }
+                item {
+                    FilterChip(
                         selected = state.groupedView,
                         onClick = onToggleGrouped,
                         label = { Text("Grouped") }
@@ -265,7 +289,7 @@ fun RefindAppScreen(
             Spacer(modifier = Modifier.height(10.dp))
 
             when {
-                state.watchedFolders.isEmpty() -> {
+                state.watchedFolders.isEmpty() && state.totalIndexedCount == 0 -> {
                     OnboardingEmptyCard(
                         onPickFolder = { folderPicker.launch(null) }
                     )
@@ -294,15 +318,33 @@ fun RefindAppScreen(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        if (state.query.isBlank() && state.recentQueries.isNotEmpty()) {
+                            item {
+                                RecentQueriesRow(
+                                    queries = state.recentQueries,
+                                    onPickQuery = {
+                                        onQueryChange(it)
+                                        onCommitQuery(it)
+                                    },
+                                    onClear = onClearRecentQueries
+                                )
+                            }
+                        }
                         if (state.query.isBlank()) {
                             item {
-                                QuickCueRow(onPickCue = onQueryChange)
+                                QuickCueRow(onPickCue = {
+                                    onQueryChange(it)
+                                    onCommitQuery(it)
+                                })
                             }
                         }
                         items(state.results, key = { it.document.id }) { match ->
                             ResultDocumentCard(
                                 match = match,
-                                onClick = { onOpenPreview(match) },
+                                onClick = {
+                                    onCommitQuery(state.query)
+                                    onOpenPreview(match)
+                                },
                                 onOpenExternal = {
                                     onOpenExternal(match.document.docUri, match.document.mimeType)
                                 }
@@ -318,8 +360,18 @@ fun RefindAppScreen(
         DocumentPreviewSheet(
             match = match,
             onDismiss = { onOpenPreview(null) },
+            onTogglePin = { onTogglePin(match.document) },
+            onSaveNote = { note -> onSaveNote(match.document, note) },
+            onDelete = { onDeleteDoc(match.document) },
             onOpenExternal = {
                 onOpenExternal(match.document.docUri, match.document.mimeType)
+            },
+            onShareExternal = {
+                onShareExternal(
+                    match.document.docUri,
+                    match.document.mimeType,
+                    match.document.fileName
+                )
             }
         )
     }
@@ -331,8 +383,13 @@ fun RefindAppScreen(
             onAddFolder = { folderPicker.launch(null) },
             onRemoveFolder = onRemoveFolder,
             onClearIndex = onClearIndex,
-            onToggleAutoSync = onToggleAutoSync
+            onToggleAutoSync = onToggleAutoSync,
+            onToggleVaultLock = onToggleVaultLock
         )
+    }
+
+    if (state.vaultLockEnabled && !state.isVaultUnlocked) {
+        VaultLockOverlay(onUnlock = onUnlockVault)
     }
 }
 
@@ -369,6 +426,46 @@ private fun ScanProgressCard(progress: com.refind.app.model.ScanProgress) {
                 )
             } else {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecentQueriesRow(
+    queries: List<String>,
+    onPickQuery: (String) -> Unit,
+    onClear: () -> Unit
+) {
+    Column(modifier = Modifier.padding(bottom = 2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Recent searches",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            TextButton(
+                onClick = onClear,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                modifier = Modifier.height(24.dp)
+            ) {
+                Text("Clear", style = MaterialTheme.typography.labelSmall)
+            }
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            queries.forEach { q ->
+                AssistChip(
+                    onClick = { onPickQuery(q) },
+                    label = { Text(q, style = MaterialTheme.typography.labelMedium) }
+                )
             }
         }
     }
@@ -551,6 +648,16 @@ private fun ResultDocumentCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (doc.isPinned) {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = "Pinned",
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .padding(end = 4.dp)
+                        )
+                    }
                     Text(
                         text = doc.fileName,
                         style = MaterialTheme.typography.titleSmall,
@@ -660,10 +767,15 @@ private fun DocumentThumbnail(docUri: String, fileKind: FileKind) {
 private fun DocumentPreviewSheet(
     match: SearchMatch,
     onDismiss: () -> Unit,
-    onOpenExternal: () -> Unit
+    onTogglePin: () -> Unit,
+    onSaveNote: (String) -> Unit,
+    onDelete: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onShareExternal: () -> Unit
 ) {
     val doc = match.document
     val clipboard = LocalClipboardManager.current
+    var noteDraft by remember(doc.id, doc.userNote) { mutableStateOf(doc.userNote) }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -673,16 +785,31 @@ private fun DocumentPreviewSheet(
                 .padding(bottom = 26.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            Text(
-                text = doc.fileName,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "${doc.categoryHint} · ${doc.fileKind.label} · ${formatDate(doc.modifiedAt)}",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = doc.fileName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${doc.categoryHint} · ${doc.fileKind.label} · ${formatDate(doc.modifiedAt)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onTogglePin) {
+                    Icon(
+                        imageVector = if (doc.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                        contentDescription = if (doc.isPinned) "Unpin document" else "Pin document",
+                        tint = if (doc.isPinned) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -697,6 +824,26 @@ private fun DocumentPreviewSheet(
                     contentDescription = doc.fileName
                 )
             }
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedTextField(
+                value = noteDraft,
+                onValueChange = { noteDraft = it.take(280) },
+                label = { Text("Personal Memory Note (searchable locally)") },
+                placeholder = { Text("e.g., Dad's router login, Laptop warranty till 2028") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (noteDraft.trim() != doc.userNote) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Button(
+                    onClick = { onSaveNote(noteDraft) },
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text("Save Note")
+                }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             if (doc.entities.isNotEmpty()) {
@@ -722,31 +869,49 @@ private fun DocumentPreviewSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(onClick = onOpenExternal, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null)
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open File")
+                    Text("Open")
+                }
+                OutlinedButton(onClick = onShareExternal, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Share")
                 }
                 OutlinedButton(
                     onClick = { clipboard.setText(AnnotatedString(doc.extractedText)) },
                     enabled = doc.extractedText.isNotBlank(),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Outlined.ContentCopy, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Copy Text")
+                    Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Copy")
                 }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "Extracted Local Text",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Extracted Local Text",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = onDelete) {
+                    Text(
+                        text = "Remove from Index",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -770,7 +935,8 @@ private fun WatchedFoldersSheet(
     onAddFolder: () -> Unit,
     onRemoveFolder: (String) -> Unit,
     onClearIndex: () -> Unit,
-    onToggleAutoSync: (Boolean) -> Unit
+    onToggleAutoSync: (Boolean) -> Unit,
+    onToggleVaultLock: (Boolean) -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -821,6 +987,48 @@ private fun WatchedFoldersSheet(
                         onCheckedChange = onToggleAutoSync
                     )
                 }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Require Device Lock",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Prompt fingerprint, face, or PIN when opening Refind",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = state.vaultLockEnabled,
+                        onCheckedChange = onToggleVaultLock
+                    )
+                }
+            }
+
+            if (state.sharedVaultCount > 0) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Shared Vault: ${state.sharedVaultCount} file(s) saved offline via Share sheet",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))

@@ -11,12 +11,14 @@ import com.refind.app.model.FileKind
 import com.refind.app.model.IndexedDocument
 import com.refind.app.model.ScanProgress
 import com.refind.app.model.SearchMatch
+import com.refind.app.model.SortMode
 import com.refind.app.model.WatchedFolder
 import com.refind.app.ocr.ImageOcrExtractor
 import com.refind.app.ocr.PdfTextExtractor
 import com.refind.app.search.EntityExtractor
 import com.refind.app.search.HybridRanker
 import com.refind.app.search.QueryProcessor
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -64,13 +66,18 @@ class RefindCoordinator(private val appContext: Context) {
         db.getDocumentCount()
     }
 
+    suspend fun sharedVaultCount(): Int = withContext(Dispatchers.IO) {
+        db.getSharedVaultCount()
+    }
+
     suspend fun scanAll(onProgress: (ScanProgress) -> Unit): ScanProgress = withContext(Dispatchers.IO) {
         scanner.scanAllFolders(onProgress)
     }
 
     suspend fun search(
         queryText: String,
-        selectedCategory: DocCategory
+        selectedCategory: DocCategory,
+        sortMode: SortMode = SortMode.RELEVANCE
     ): List<SearchMatch> = withContext(Dispatchers.IO) {
         val parsed = QueryProcessor.parse(queryText)
         val ftsExpr = QueryProcessor.toFtsQuery(parsed)
@@ -80,8 +87,26 @@ class RefindCoordinator(private val appContext: Context) {
             db.queryFtsCandidates(ftsExpr, limit = 250)
         }
 
-        val ranked = HybridRanker.rank(parsed, pool)
+        val ranked = HybridRanker.rank(parsed, pool, sortMode = sortMode)
         filterByCategory(ranked, selectedCategory)
+    }
+
+    suspend fun togglePin(docId: Long, pinned: Boolean) = withContext(Dispatchers.IO) {
+        db.updatePin(docId, pinned)
+    }
+
+    suspend fun saveUserNote(docId: Long, note: String) = withContext(Dispatchers.IO) {
+        db.updateUserNote(docId, note)
+    }
+
+    suspend fun removeDocument(doc: IndexedDocument) = withContext(Dispatchers.IO) {
+        db.deleteDocument(doc.id)
+        if (doc.treeUri == SharedVaultStore.VAULT_TREE_ID) {
+            val parsed = Uri.parse(doc.docUri)
+            if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
+                runCatching { File(parsed.path!!).delete() }
+            }
+        }
     }
 
     fun groupResults(matches: List<SearchMatch>): List<DocumentGroup> {
@@ -162,6 +187,7 @@ class RefindCoordinator(private val appContext: Context) {
             val doc = item.document
             when (category) {
                 DocCategory.ALL -> true
+                DocCategory.PINNED -> doc.isPinned
                 DocCategory.SCREENSHOTS -> doc.fileKind == FileKind.SCREENSHOT
                 DocCategory.PDFS -> doc.fileKind == FileKind.PDF
                 DocCategory.RECEIPTS_BILLS -> doc.categoryHint == DocCategory.RECEIPTS_BILLS.label

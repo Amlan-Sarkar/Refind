@@ -11,7 +11,7 @@ import com.refind.app.model.WatchedFolder
 
 /**
  * Local-only SQLite + FTS5 (with automatic FTS4 fallback) storage engine.
- * Keeps every file path, OCR text, and extracted cue strictly on-device.
+ * Keeps every file path, OCR text, user notes, pins, and extracted cues strictly on-device.
  */
 class IndexDatabaseHelper(context: Context) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
@@ -49,13 +49,16 @@ class IndexDatabaseHelper(context: Context) :
                 entities_joined TEXT NOT NULL DEFAULT '',
                 category_hint TEXT NOT NULL DEFAULT 'Documents',
                 group_key TEXT NOT NULL DEFAULT '',
-                ocr_status TEXT NOT NULL DEFAULT 'OK'
+                ocr_status TEXT NOT NULL DEFAULT 'OK',
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                user_note TEXT NOT NULL DEFAULT ''
             )
             """.trimIndent()
         )
 
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_docs_tree ON documents(tree_uri)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_docs_modified ON documents(modified_at DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_docs_pinned ON documents(is_pinned DESC, modified_at DESC)")
 
         createFtsTable(db)
     }
@@ -69,6 +72,7 @@ class IndexDatabaseHelper(context: Context) :
                     file_name,
                     category_hint,
                     entities_joined,
+                    user_note,
                     extracted_text,
                     tokenize='unicode61'
                 )
@@ -84,6 +88,7 @@ class IndexDatabaseHelper(context: Context) :
                         file_name,
                         category_hint,
                         entities_joined,
+                        user_note,
                         extracted_text,
                         tokenize=unicode61
                     )
@@ -97,10 +102,21 @@ class IndexDatabaseHelper(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS documents_fts")
-        db.execSQL("DROP TABLE IF EXISTS documents")
-        db.execSQL("DROP TABLE IF EXISTS watched_folders")
-        onCreate(db)
+        if (oldVersion < 2) {
+            runCatching { db.execSQL("ALTER TABLE documents ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0") }
+            runCatching { db.execSQL("ALTER TABLE documents ADD COLUMN user_note TEXT NOT NULL DEFAULT ''") }
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_docs_pinned ON documents(is_pinned DESC, modified_at DESC)")
+            db.execSQL("DROP TABLE IF EXISTS documents_fts")
+            createFtsTable(db)
+            if (ftsEnabled) {
+                db.execSQL(
+                    """
+                    INSERT INTO documents_fts(doc_id, file_name, category_hint, entities_joined, user_note, extracted_text)
+                    SELECT id, file_name, category_hint, entities_joined, user_note, extracted_text FROM documents
+                    """.trimIndent()
+                )
+            }
+        }
     }
 
     fun upsertFolder(folder: WatchedFolder) {
@@ -208,7 +224,11 @@ class IndexDatabaseHelper(context: Context) :
         val db = writableDatabase
         db.beginTransaction()
         try {
+            val existingMeta = findDocMeta(db, doc.docUri)
+            val resolvedPinned = doc.isPinned || (existingMeta?.second == true)
+            val resolvedNote = doc.userNote.ifBlank { existingMeta?.third.orEmpty() }
             val entitiesJoined = doc.entities.joinToString(" | ")
+
             val values = ContentValues().apply {
                 put("doc_uri", doc.docUri)
                 put("tree_uri", doc.treeUri)
@@ -224,15 +244,16 @@ class IndexDatabaseHelper(context: Context) :
                 put("category_hint", doc.categoryHint)
                 put("group_key", doc.groupKey)
                 put("ocr_status", doc.ocrStatus)
+                put("is_pinned", if (resolvedPinned) 1 else 0)
+                put("user_note", resolvedNote)
             }
 
-            val existingId = findDocId(db, doc.docUri)
-            val rowId: Long = if (existingId != null) {
-                db.update("documents", values, "id = ?", arrayOf(existingId.toString()))
+            val rowId: Long = if (existingMeta != null) {
+                db.update("documents", values, "id = ?", arrayOf(existingMeta.first.toString()))
                 if (ftsEnabled) {
-                    db.delete("documents_fts", "doc_id = ?", arrayOf(existingId.toString()))
+                    db.delete("documents_fts", "doc_id = ?", arrayOf(existingMeta.first.toString()))
                 }
-                existingId
+                existingMeta.first
             } else {
                 db.insertOrThrow("documents", null, values)
             }
@@ -243,6 +264,7 @@ class IndexDatabaseHelper(context: Context) :
                     put("file_name", doc.fileName)
                     put("category_hint", doc.categoryHint)
                     put("entities_joined", entitiesJoined)
+                    put("user_note", resolvedNote)
                     put("extracted_text", doc.extractedText)
                 }
                 db.insert("documents_fts", null, ftsValues)
@@ -253,14 +275,79 @@ class IndexDatabaseHelper(context: Context) :
         }
     }
 
-    private fun findDocId(db: SQLiteDatabase, docUri: String): Long? {
-        db.rawQuery("SELECT id FROM documents WHERE doc_uri = ? LIMIT 1", arrayOf(docUri)).use { c ->
-            return if (c.moveToFirst()) c.getLong(0) else null
+    fun updatePin(docId: Long, pinned: Boolean) {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put("is_pinned", if (pinned) 1 else 0)
+        }
+        db.update("documents", values, "id = ?", arrayOf(docId.toString()))
+    }
+
+    fun updateUserNote(docId: Long, note: String) {
+        val cleanNote = note.trim().take(280)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                put("user_note", cleanNote)
+            }
+            db.update("documents", values, "id = ?", arrayOf(docId.toString()))
+
+            if (ftsEnabled) {
+                db.delete("documents_fts", "doc_id = ?", arrayOf(docId.toString()))
+                db.execSQL(
+                    """
+                    INSERT INTO documents_fts(doc_id, file_name, category_hint, entities_joined, user_note, extracted_text)
+                    SELECT id, file_name, category_hint, entities_joined, user_note, extracted_text
+                    FROM documents WHERE id = ?
+                    """.trimIndent(),
+                    arrayOf(docId.toString())
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun deleteDocument(docId: Long) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (ftsEnabled) {
+                db.delete("documents_fts", "doc_id = ?", arrayOf(docId.toString()))
+            }
+            db.delete("documents", "id = ?", arrayOf(docId.toString()))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun findDocMeta(db: SQLiteDatabase, docUri: String): Triple<Long, Boolean, String>? {
+        db.rawQuery(
+            "SELECT id, is_pinned, user_note FROM documents WHERE doc_uri = ? LIMIT 1",
+            arrayOf(docUri)
+        ).use { c ->
+            return if (c.moveToFirst()) {
+                Triple(c.getLong(0), c.getInt(1) == 1, c.getString(2) ?: "")
+            } else {
+                null
+            }
         }
     }
 
     fun getDocumentCount(): Int {
         readableDatabase.rawQuery("SELECT COUNT(*) FROM documents", null).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    fun getSharedVaultCount(): Int {
+        readableDatabase.rawQuery(
+            "SELECT COUNT(*) FROM documents WHERE tree_uri = ?",
+            arrayOf(SharedVaultStore.VAULT_TREE_ID)
+        ).use { c ->
             return if (c.moveToFirst()) c.getInt(0) else 0
         }
     }
@@ -272,9 +359,9 @@ class IndexDatabaseHelper(context: Context) :
             """
             SELECT id, doc_uri, tree_uri, file_name, mime_type, file_kind, size_bytes,
                    modified_at, indexed_at, page_count, extracted_text, entities_joined,
-                   category_hint, group_key, ocr_status
+                   category_hint, group_key, ocr_status, is_pinned, user_note
             FROM documents
-            ORDER BY modified_at DESC
+            ORDER BY is_pinned DESC, modified_at DESC
             LIMIT ?
             """.trimIndent(),
             arrayOf(limit.toString())
@@ -299,7 +386,7 @@ class IndexDatabaseHelper(context: Context) :
                 """
                 SELECT d.id, d.doc_uri, d.tree_uri, d.file_name, d.mime_type, d.file_kind, d.size_bytes,
                        d.modified_at, d.indexed_at, d.page_count, d.extracted_text, d.entities_joined,
-                       d.category_hint, d.group_key, d.ocr_status
+                       d.category_hint, d.group_key, d.ocr_status, d.is_pinned, d.user_note
                 FROM documents_fts f
                 JOIN documents d ON d.id = f.doc_id
                 WHERE documents_fts MATCH ?
@@ -316,7 +403,6 @@ class IndexDatabaseHelper(context: Context) :
             // Fall through to recent pool so typo/fuzzy matcher can still evaluate safely
         }
 
-        // Also include recent documents not yet in FTS slice so fuzzy typo tolerance works
         if (out.size < 80) {
             for (doc in getRecentDocuments(150)) {
                 if (seenIds.add(doc.id)) out += doc
@@ -361,12 +447,14 @@ class IndexDatabaseHelper(context: Context) :
             entities = entities,
             categoryHint = cursor.getString(12) ?: "Documents",
             groupKey = cursor.getString(13) ?: "",
-            ocrStatus = cursor.getString(14) ?: "OK"
+            ocrStatus = cursor.getString(14) ?: "OK",
+            isPinned = cursor.getInt(15) == 1,
+            userNote = cursor.getString(16) ?: ""
         )
     }
 
     companion object {
         const val DATABASE_NAME = "refind_local_index.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
     }
 }

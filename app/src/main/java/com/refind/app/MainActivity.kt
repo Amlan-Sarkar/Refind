@@ -1,24 +1,31 @@
 package com.refind.app
 
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.fragment.app.FragmentActivity
 import com.refind.app.ui.RefindAppScreen
 import com.refind.app.ui.RefindViewModel
 import com.refind.app.ui.theme.RefindTheme
 import java.io.File
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: RefindViewModel by viewModels()
+    private var promptActive: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,20 +36,36 @@ class MainActivity : ComponentActivity() {
         setContent {
             RefindTheme {
                 val state by viewModel.uiState.collectAsState()
+
+                LaunchedEffect(state.vaultLockEnabled, state.isVaultUnlocked) {
+                    if (state.vaultLockEnabled && !state.isVaultUnlocked) {
+                        authenticateAndUnlock()
+                    }
+                }
+
                 RefindAppScreen(
                     state = state,
                     onQueryChange = viewModel::onQueryChange,
+                    onCommitQuery = viewModel::commitSearchQuery,
+                    onClearRecentQueries = viewModel::clearRecentQueries,
                     onSelectCategory = viewModel::onSelectCategory,
+                    onToggleSortMode = viewModel::toggleSortMode,
                     onToggleGrouped = viewModel::toggleGroupedView,
                     onAddFolder = viewModel::addFolder,
                     onRemoveFolder = viewModel::removeFolder,
                     onScanNow = viewModel::triggerImmediateScan,
                     onClearIndex = viewModel::clearAllIndex,
                     onToggleAutoSync = viewModel::setAutoSyncEnabled,
+                    onToggleVaultLock = viewModel::setVaultLockEnabled,
+                    onUnlockVault = ::authenticateAndUnlock,
+                    onTogglePin = viewModel::togglePin,
+                    onSaveNote = viewModel::saveUserNote,
+                    onDeleteDoc = viewModel::deleteDocument,
                     onOpenPreview = viewModel::openPreview,
                     onOpenFoldersSheet = viewModel::setFoldersSheetVisible,
                     onDismissStatus = viewModel::clearStatusNote,
-                    onOpenExternal = ::openDocumentExternally
+                    onOpenExternal = ::openDocumentExternally,
+                    onShareExternal = ::shareDocumentExternally
                 )
             }
         }
@@ -52,6 +75,65 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingShareIntent(intent)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun authenticateAndUnlock() {
+        if (promptActive) return
+
+        val keyguard = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val biometricManager = BiometricManager.from(this)
+        val canAuth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            biometricManager.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            ) == BiometricManager.BIOMETRIC_SUCCESS
+        } else {
+            keyguard?.isDeviceSecure == true ||
+                biometricManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+                BiometricManager.BIOMETRIC_SUCCESS
+        }
+
+        if (!canAuth) {
+            viewModel.unlockVault()
+            return
+        }
+
+        promptActive = true
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    promptActive = false
+                    viewModel.unlockVault()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    promptActive = false
+                }
+
+                override fun onAuthenticationFailed() {
+                    // Keep prompt open for retry
+                }
+            }
+        )
+
+        val infoBuilder = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock Refind")
+            .setSubtitle("Verify to access your locally indexed files")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            infoBuilder.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+        } else {
+            infoBuilder.setDeviceCredentialAllowed(true)
+        }
+
+        prompt.authenticate(infoBuilder.build())
     }
 
     private fun handleIncomingShareIntent(intent: Intent?) {
@@ -84,9 +166,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openDocumentExternally(docUri: String, mimeType: String) {
+    private fun resolveShareableUri(docUri: String): Uri {
         val parsed = Uri.parse(docUri)
-        val shareableUri = if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
+        return if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
             FileProvider.getUriForFile(
                 this,
                 "$packageName.fileprovider",
@@ -95,10 +177,25 @@ class MainActivity : ComponentActivity() {
         } else {
             parsed
         }
+    }
+
+    private fun openDocumentExternally(docUri: String, mimeType: String) {
+        val shareableUri = resolveShareableUri(docUri)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(shareableUri, mimeType.ifBlank { "*/*" })
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         runCatching { startActivity(Intent.createChooser(intent, "Open with")) }
+    }
+
+    private fun shareDocumentExternally(docUri: String, mimeType: String, fileName: String) {
+        val shareableUri = resolveShareableUri(docUri)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType.ifBlank { "*/*" }
+            putExtra(Intent.EXTRA_STREAM, shareableUri)
+            putExtra(Intent.EXTRA_SUBJECT, fileName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(Intent.createChooser(intent, "Share $fileName")) }
     }
 }
