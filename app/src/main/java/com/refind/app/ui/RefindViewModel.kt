@@ -202,7 +202,7 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     locationSpot = clean,
                     modifiedAt = System.currentTimeMillis(),
-                    groupKey = if (clean.isNotEmpty()) "spot:${clean.lowercase()}" else it.groupKey
+                    groupKey = if (clean.isNotEmpty()) "spot:${clean.lowercase(java.util.Locale.ROOT)}" else it.groupKey
                 )
             }
             _uiState.update {

@@ -145,7 +145,7 @@ class FolderScanner(
                     pageCount = result.pageCount
                     result.text
                 }
-                FileKind.IMAGE, FileKind.SCREENSHOT -> {
+                FileKind.IMAGE, FileKind.SCREENSHOT, FileKind.SPOT -> {
                     val analysis = imageOcr.analyzeImage(file.docUri, includeVisualTags = true)
                     visualTags = analysis.visualTags
                     analysis.ocrText
