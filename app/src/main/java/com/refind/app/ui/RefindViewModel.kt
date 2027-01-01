@@ -233,7 +233,7 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
 
     fun exportEncryptedVault(destUri: Uri, passphrase: String) {
         viewModelScope.launch {
-            runCatching { coordinator.exportEncryptedVault(destUri, passphrase) }
+            runCatching { coordinator.exportEncryptedBackup(destUri, passphrase) }
                 .onSuccess { count ->
                     _uiState.update {
                         it.copy(statusNote = "Exported encrypted backup ($count indexed items).")
@@ -249,7 +249,7 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
 
     fun importEncryptedVault(sourceUri: Uri, passphrase: String) {
         viewModelScope.launch {
-            runCatching { coordinator.importEncryptedVault(sourceUri, passphrase) }
+            runCatching { coordinator.importEncryptedBackup(sourceUri, passphrase) }
                 .onSuccess { count ->
                     refreshOverviewAndSearch()
                     _uiState.update {
