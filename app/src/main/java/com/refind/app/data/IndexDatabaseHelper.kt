@@ -9,9 +9,15 @@ import com.refind.app.model.FileKind
 import com.refind.app.model.IndexedDocument
 import com.refind.app.model.WatchedFolder
 
+data class IndexedFileSignature(
+    val modifiedAt: Long,
+    val sizeBytes: Long,
+    val visualScanned: Boolean
+)
+
 /**
  * Local-only SQLite + FTS5 (with automatic FTS4 fallback) storage engine.
- * Keeps every file path, OCR text, user notes, pins, and extracted cues strictly on-device.
+ * Keeps every file path, OCR text, visual tags, user notes, pins, and extracted cues strictly on-device.
  */
 class IndexDatabaseHelper(context: Context) :
     SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
@@ -47,11 +53,13 @@ class IndexDatabaseHelper(context: Context) :
                 page_count INTEGER NOT NULL DEFAULT 1,
                 extracted_text TEXT NOT NULL DEFAULT '',
                 entities_joined TEXT NOT NULL DEFAULT '',
+                visual_tags TEXT NOT NULL DEFAULT '',
                 category_hint TEXT NOT NULL DEFAULT 'Documents',
                 group_key TEXT NOT NULL DEFAULT '',
                 ocr_status TEXT NOT NULL DEFAULT 'OK',
                 is_pinned INTEGER NOT NULL DEFAULT 0,
-                user_note TEXT NOT NULL DEFAULT ''
+                user_note TEXT NOT NULL DEFAULT '',
+                visual_scanned INTEGER NOT NULL DEFAULT 1
             )
             """.trimIndent()
         )
@@ -72,6 +80,7 @@ class IndexDatabaseHelper(context: Context) :
                     file_name,
                     category_hint,
                     entities_joined,
+                    visual_tags,
                     user_note,
                     extracted_text,
                     tokenize='unicode61'
@@ -88,6 +97,7 @@ class IndexDatabaseHelper(context: Context) :
                         file_name,
                         category_hint,
                         entities_joined,
+                        visual_tags,
                         user_note,
                         extracted_text,
                         tokenize=unicode61
@@ -106,16 +116,20 @@ class IndexDatabaseHelper(context: Context) :
             runCatching { db.execSQL("ALTER TABLE documents ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0") }
             runCatching { db.execSQL("ALTER TABLE documents ADD COLUMN user_note TEXT NOT NULL DEFAULT ''") }
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_docs_pinned ON documents(is_pinned DESC, modified_at DESC)")
-            db.execSQL("DROP TABLE IF EXISTS documents_fts")
-            createFtsTable(db)
-            if (ftsEnabled) {
-                db.execSQL(
-                    """
-                    INSERT INTO documents_fts(doc_id, file_name, category_hint, entities_joined, user_note, extracted_text)
-                    SELECT id, file_name, category_hint, entities_joined, user_note, extracted_text FROM documents
-                    """.trimIndent()
-                )
-            }
+        }
+        if (oldVersion < 3) {
+            runCatching { db.execSQL("ALTER TABLE documents ADD COLUMN visual_tags TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE documents ADD COLUMN visual_scanned INTEGER NOT NULL DEFAULT 0") }
+        }
+        db.execSQL("DROP TABLE IF EXISTS documents_fts")
+        createFtsTable(db)
+        if (ftsEnabled) {
+            db.execSQL(
+                """
+                INSERT INTO documents_fts(doc_id, file_name, category_hint, entities_joined, visual_tags, user_note, extracted_text)
+                SELECT id, file_name, category_hint, entities_joined, visual_tags, user_note, extracted_text FROM documents
+                """.trimIndent()
+            )
         }
     }
 
@@ -178,18 +192,31 @@ class IndexDatabaseHelper(context: Context) :
         }
     }
 
-    fun getExistingSignaturesForFolder(treeUri: String): Map<String, Pair<Long, Long>> {
+    fun getExistingSignaturesForFolder(treeUri: String): Map<String, IndexedFileSignature> {
         val db = readableDatabase
-        val map = HashMap<String, Pair<Long, Long>>()
+        val map = HashMap<String, IndexedFileSignature>()
         db.rawQuery(
-            "SELECT doc_uri, modified_at, size_bytes FROM documents WHERE tree_uri = ?",
+            "SELECT doc_uri, modified_at, size_bytes, visual_scanned FROM documents WHERE tree_uri = ?",
             arrayOf(treeUri)
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                map[cursor.getString(0)] = cursor.getLong(1) to cursor.getLong(2)
+                map[cursor.getString(0)] = IndexedFileSignature(
+                    modifiedAt = cursor.getLong(1),
+                    sizeBytes = cursor.getLong(2),
+                    visualScanned = cursor.getInt(3) == 1
+                )
             }
         }
         return map
+    }
+
+    fun hasPendingVisualUpgrade(): Boolean {
+        readableDatabase.rawQuery(
+            "SELECT 1 FROM documents WHERE file_kind != 'PDF' AND visual_scanned = 0 LIMIT 1",
+            null
+        ).use { cursor ->
+            return cursor.moveToFirst()
+        }
     }
 
     fun pruneDeletedFromFolder(treeUri: String, activeDocUris: Set<String>) {
@@ -228,6 +255,7 @@ class IndexDatabaseHelper(context: Context) :
             val resolvedPinned = doc.isPinned || (existingMeta?.second == true)
             val resolvedNote = doc.userNote.ifBlank { existingMeta?.third.orEmpty() }
             val entitiesJoined = doc.entities.joinToString(" | ")
+            val visualTagsJoined = doc.visualTags.joinToString(" | ")
 
             val values = ContentValues().apply {
                 put("doc_uri", doc.docUri)
@@ -241,11 +269,13 @@ class IndexDatabaseHelper(context: Context) :
                 put("page_count", doc.pageCount)
                 put("extracted_text", doc.extractedText)
                 put("entities_joined", entitiesJoined)
+                put("visual_tags", visualTagsJoined)
                 put("category_hint", doc.categoryHint)
                 put("group_key", doc.groupKey)
                 put("ocr_status", doc.ocrStatus)
                 put("is_pinned", if (resolvedPinned) 1 else 0)
                 put("user_note", resolvedNote)
+                put("visual_scanned", 1)
             }
 
             val rowId: Long = if (existingMeta != null) {
@@ -264,6 +294,7 @@ class IndexDatabaseHelper(context: Context) :
                     put("file_name", doc.fileName)
                     put("category_hint", doc.categoryHint)
                     put("entities_joined", entitiesJoined)
+                    put("visual_tags", visualTagsJoined)
                     put("user_note", resolvedNote)
                     put("extracted_text", doc.extractedText)
                 }
@@ -297,8 +328,8 @@ class IndexDatabaseHelper(context: Context) :
                 db.delete("documents_fts", "doc_id = ?", arrayOf(docId.toString()))
                 db.execSQL(
                     """
-                    INSERT INTO documents_fts(doc_id, file_name, category_hint, entities_joined, user_note, extracted_text)
-                    SELECT id, file_name, category_hint, entities_joined, user_note, extracted_text
+                    INSERT INTO documents_fts(doc_id, file_name, category_hint, entities_joined, visual_tags, user_note, extracted_text)
+                    SELECT id, file_name, category_hint, entities_joined, visual_tags, user_note, extracted_text
                     FROM documents WHERE id = ?
                     """.trimIndent(),
                     arrayOf(docId.toString())
@@ -359,7 +390,7 @@ class IndexDatabaseHelper(context: Context) :
             """
             SELECT id, doc_uri, tree_uri, file_name, mime_type, file_kind, size_bytes,
                    modified_at, indexed_at, page_count, extracted_text, entities_joined,
-                   category_hint, group_key, ocr_status, is_pinned, user_note
+                   visual_tags, category_hint, group_key, ocr_status, is_pinned, user_note
             FROM documents
             ORDER BY is_pinned DESC, modified_at DESC
             LIMIT ?
@@ -386,7 +417,7 @@ class IndexDatabaseHelper(context: Context) :
                 """
                 SELECT d.id, d.doc_uri, d.tree_uri, d.file_name, d.mime_type, d.file_kind, d.size_bytes,
                        d.modified_at, d.indexed_at, d.page_count, d.extracted_text, d.entities_joined,
-                       d.category_hint, d.group_key, d.ocr_status, d.is_pinned, d.user_note
+                       d.visual_tags, d.category_hint, d.group_key, d.ocr_status, d.is_pinned, d.user_note
                 FROM documents_fts f
                 JOIN documents d ON d.id = f.doc_id
                 WHERE documents_fts MATCH ?
@@ -431,6 +462,12 @@ class IndexDatabaseHelper(context: Context) :
         } else {
             entitiesRaw.split(" | ").map { it.trim() }.filter { it.isNotEmpty() }
         }
+        val visualRaw = cursor.getString(12) ?: ""
+        val visualTags = if (visualRaw.isBlank()) {
+            emptyList()
+        } else {
+            visualRaw.split(" | ").map { it.trim() }.filter { it.isNotEmpty() }
+        }
         val kind = runCatching { FileKind.valueOf(cursor.getString(5)) }.getOrDefault(FileKind.IMAGE)
         return IndexedDocument(
             id = cursor.getLong(0),
@@ -445,16 +482,17 @@ class IndexDatabaseHelper(context: Context) :
             pageCount = cursor.getInt(9),
             extractedText = cursor.getString(10) ?: "",
             entities = entities,
-            categoryHint = cursor.getString(12) ?: "Documents",
-            groupKey = cursor.getString(13) ?: "",
-            ocrStatus = cursor.getString(14) ?: "OK",
-            isPinned = cursor.getInt(15) == 1,
-            userNote = cursor.getString(16) ?: ""
+            visualTags = visualTags,
+            categoryHint = cursor.getString(13) ?: "Documents",
+            groupKey = cursor.getString(14) ?: "",
+            ocrStatus = cursor.getString(15) ?: "OK",
+            isPinned = cursor.getInt(16) == 1,
+            userNote = cursor.getString(17) ?: ""
         )
     }
 
     companion object {
         const val DATABASE_NAME = "refind_local_index.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
     }
 }

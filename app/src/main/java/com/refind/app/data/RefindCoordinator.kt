@@ -70,8 +70,15 @@ class RefindCoordinator(private val appContext: Context) {
         db.getSharedVaultCount()
     }
 
-    suspend fun scanAll(onProgress: (ScanProgress) -> Unit): ScanProgress = withContext(Dispatchers.IO) {
-        scanner.scanAllFolders(onProgress)
+    suspend fun hasPendingVisualUpgrade(): Boolean = withContext(Dispatchers.IO) {
+        db.hasPendingVisualUpgrade()
+    }
+
+    suspend fun scanAll(
+        forceReindex: Boolean = false,
+        onProgress: (ScanProgress) -> Unit
+    ): ScanProgress = withContext(Dispatchers.IO) {
+        scanner.scanAllFolders(forceReindex = forceReindex, onProgress = onProgress)
     }
 
     suspend fun search(
@@ -137,13 +144,16 @@ class RefindCoordinator(private val appContext: Context) {
             val stored = vaultStore.importUri(sourceUri) ?: continue
             var pages = 1
             var status = "OK"
+            var visualTags: List<String> = emptyList()
             val text = try {
                 if (stored.fileKind == FileKind.PDF) {
                     val pdf = pdfText.extract(stored.localUri)
                     pages = pdf.pageCount
                     pdf.text
                 } else {
-                    imageOcr.extractText(stored.localUri)
+                    val analysis = imageOcr.analyzeImage(stored.localUri, includeVisualTags = true)
+                    visualTags = analysis.visualTags
+                    analysis.ocrText
                 }
             } catch (_: Exception) {
                 status = "ERR"
@@ -168,6 +178,7 @@ class RefindCoordinator(private val appContext: Context) {
                 pageCount = pages,
                 extractedText = bounded,
                 entities = meta.entities,
+                visualTags = visualTags,
                 categoryHint = meta.categoryHint,
                 groupKey = meta.groupKey,
                 ocrStatus = status
@@ -188,6 +199,7 @@ class RefindCoordinator(private val appContext: Context) {
             when (category) {
                 DocCategory.ALL -> true
                 DocCategory.PINNED -> doc.isPinned
+                DocCategory.PHOTOS -> doc.fileKind == FileKind.IMAGE
                 DocCategory.SCREENSHOTS -> doc.fileKind == FileKind.SCREENSHOT
                 DocCategory.PDFS -> doc.fileKind == FileKind.PDF
                 DocCategory.RECEIPTS_BILLS -> doc.categoryHint == DocCategory.RECEIPTS_BILLS.label

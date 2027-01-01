@@ -69,9 +69,18 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
 
     private var searchJob: Job? = null
     private var scanJob: Job? = null
+    private var visualUpgradeChecked: Boolean = false
 
     init {
-        refreshOverviewAndSearch()
+        viewModelScope.launch {
+            refreshOverviewAndSearchInternal()
+            if (!visualUpgradeChecked) {
+                visualUpgradeChecked = true
+                if (_uiState.value.watchedFolders.isNotEmpty() && coordinator.hasPendingVisualUpgrade()) {
+                    triggerImmediateScan(forceReindex = false)
+                }
+            }
+        }
         observeBackgroundWork()
     }
 
@@ -274,10 +283,10 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun triggerImmediateScan() {
+    fun triggerImmediateScan(forceReindex: Boolean = false) {
         if (scanJob?.isActive == true) return
         scanJob = viewModelScope.launch {
-            val summary = coordinator.scanAll { progress ->
+            val summary = coordinator.scanAll(forceReindex = forceReindex) { progress ->
                 _uiState.update { it.copy(scanProgress = progress) }
             }
             refreshOverviewAndSearch()
@@ -327,18 +336,22 @@ class RefindViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun refreshOverviewAndSearch() {
         viewModelScope.launch {
-            val folders = coordinator.listFolders()
-            val count = coordinator.totalIndexedCount()
-            val vaultCount = coordinator.sharedVaultCount()
-            _uiState.update {
-                it.copy(
-                    watchedFolders = folders,
-                    totalIndexedCount = count,
-                    sharedVaultCount = vaultCount
-                )
-            }
-            runSearch()
+            refreshOverviewAndSearchInternal()
         }
+    }
+
+    private suspend fun refreshOverviewAndSearchInternal() {
+        val folders = coordinator.listFolders()
+        val count = coordinator.totalIndexedCount()
+        val vaultCount = coordinator.sharedVaultCount()
+        _uiState.update {
+            it.copy(
+                watchedFolders = folders,
+                totalIndexedCount = count,
+                sharedVaultCount = vaultCount
+            )
+        }
+        runSearch()
     }
 
     private suspend fun runSearch() {

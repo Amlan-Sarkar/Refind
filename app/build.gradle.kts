@@ -81,9 +81,11 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
 
-    // Strictly on-device document extraction and OCR (Latin + Devanagari)
+    // Strictly on-device document extraction, OCR (Latin + Devanagari), and visual tagging
     implementation(libs.mlkit.text.recognition)
     implementation(libs.mlkit.text.recognition.devanagari)
+    implementation(libs.mlkit.image.labeling)
+    implementation(libs.mlkit.face.detection)
     implementation(libs.pdfbox.android)
 
     testImplementation(libs.junit)

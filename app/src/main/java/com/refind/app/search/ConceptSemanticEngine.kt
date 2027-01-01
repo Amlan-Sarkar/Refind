@@ -40,6 +40,22 @@ object ConceptSemanticEngine {
         "Locations & Addresses" to setOf(
             "address", "pincode", "postal", "street", "road", "apartment", "flat",
             "sector", "landmark", "delivery", "shipping"
+        ),
+        "People & Portraits" to setOf(
+            "face", "portrait", "selfie", "person", "human", "people", "guy", "man",
+            "boy", "woman", "girl", "friend", "smiling", "smile", "beard", "headshot", "group"
+        ),
+        "Animals & Pets" to setOf(
+            "dog", "cat", "pet", "puppy", "kitten", "animal", "bird", "mammal"
+        ),
+        "Vehicles & Rides" to setOf(
+            "car", "bike", "motorcycle", "bicycle", "vehicle", "truck", "bus", "wheel"
+        ),
+        "Food & Dining" to setOf(
+            "food", "meal", "dish", "snack", "cake", "coffee", "tea", "fruit", "restaurant"
+        ),
+        "Nature & Outdoors" to setOf(
+            "plant", "flower", "tree", "sky", "mountain", "beach", "sunset", "garden"
         )
     )
 
@@ -47,24 +63,26 @@ object ConceptSemanticEngine {
         query: ParsedQuery,
         documentText: String,
         fileName: String,
-        categoryHint: String
+        categoryHint: String,
+        visualTags: List<String> = emptyList()
     ): ConceptMatchResult {
         val queryTokens = (query.coreTokens + query.expandedTerms).distinct()
         if (queryTokens.isEmpty()) return ConceptMatchResult(0.0, emptyList())
 
-        val docSource = "$fileName $categoryHint $documentText".lowercase(Locale.ROOT)
+        val docSource = "$fileName $categoryHint ${visualTags.joinToString(" ")} $documentText"
+            .lowercase(Locale.ROOT)
         val docWords = docSource
             .split(Regex("""[^\p{L}\p{N}]+"""))
             .filter { it.length >= 2 }
             .toSet()
 
         val qVec = buildTrigramVector(queryTokens.joinToString(" "))
-        val dVec = buildTrigramVector(docWords.take(220).joinToString(" "))
+        val dVec = buildTrigramVector(docWords.take(240).joinToString(" "))
         val cosine = cosineSimilarity(qVec, dVec)
 
         val matchedConcepts = ArrayList<String>()
         for ((conceptName, vocab) in CONCEPT_CLUSTERS) {
-            val qHits = query.coreTokens.count { it in vocab }
+            val qHits = queryTokens.count { it in vocab }
             if (qHits == 0) continue
             val dHits = docWords.count { it in vocab }
             if (dHits >= 2 || (qHits >= 1 && dHits >= 1 && cosine >= 0.14)) {

@@ -189,4 +189,49 @@ class RefindSearchTests {
         assertEquals("Warranty", updated.first())
         assertEquals(1, updated.count { it.equals("warranty", ignoreCase = true) })
     }
+
+    @Test
+    fun hybridRankerFindsPhotosViaVisualTagsAndHumanSynonyms() {
+        val portraitDoc = IndexedDocument(
+            id = 30L,
+            docUri = "content://doc/30",
+            treeUri = "content://tree/1",
+            fileName = "1776789865232.jpg",
+            mimeType = "image/jpeg",
+            fileKind = FileKind.IMAGE,
+            sizeBytes = 2_500_000L,
+            modifiedAt = 1_755_200_000_000L,
+            indexedAt = 1_755_200_100_000L,
+            extractedText = "Grok",
+            visualTags = listOf("Face", "Person", "Human", "Portrait", "Selfie", "Smiling"),
+            categoryHint = "Documents",
+            groupKey = "images:2026-04"
+        )
+        val billDoc = IndexedDocument(
+            id = 31L,
+            docUri = "content://doc/31",
+            treeUri = "content://tree/1",
+            fileName = "receipt.png",
+            mimeType = "image/png",
+            fileKind = FileKind.SCREENSHOT,
+            sizeBytes = 140_000L,
+            modifiedAt = 1_755_210_000_000L,
+            indexedAt = 1_755_210_100_000L,
+            extractedText = "Electricity bill payment Rs 950",
+            visualTags = listOf("Screenshot", "Document"),
+            categoryHint = "Receipts & Bills",
+            groupKey = "receipts & bills:electricity"
+        )
+
+        for (queryWord in listOf("portrait", "human", "guy", "face")) {
+            val ranked = HybridRanker.rank(
+                QueryProcessor.parse(queryWord),
+                listOf(portraitDoc, billDoc),
+                nowMillis = 1_755_300_000_000L
+            )
+            assertTrue("Expected portrait match for '$queryWord'", ranked.isNotEmpty())
+            assertEquals("Expected portraitDoc first for '$queryWord'", 30L, ranked.first().document.id)
+            assertTrue(ranked.first().matchReason.contains("Visual"))
+        }
+    }
 }

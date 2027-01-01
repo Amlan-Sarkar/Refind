@@ -37,6 +37,7 @@ class FolderScanner(
 ) {
 
     suspend fun scanAllFolders(
+        forceReindex: Boolean = false,
         onProgress: (ScanProgress) -> Unit = {}
     ): ScanProgress {
         val folders = db.getWatchedFolders()
@@ -79,9 +80,11 @@ class FolderScanner(
                 activeUris += uriStr
 
                 val existingSig = signatures[uriStr]
-                if (existingSig != null &&
-                    existingSig.first == file.modifiedAt &&
-                    existingSig.second == file.sizeBytes
+                if (!forceReindex &&
+                    existingSig != null &&
+                    existingSig.modifiedAt == file.modifiedAt &&
+                    existingSig.sizeBytes == file.sizeBytes &&
+                    (existingSig.visualScanned || file.fileKind == FileKind.PDF)
                 ) {
                     skippedUnchanged += 1
                     processed += 1
@@ -134,6 +137,7 @@ class FolderScanner(
     private suspend fun extractAndBuildDocument(file: ScannedFileRef): IndexedDocument {
         var pageCount = 1
         var status = "OK"
+        var visualTags: List<String> = emptyList()
         val extractedText = try {
             when (file.fileKind) {
                 FileKind.PDF -> {
@@ -142,7 +146,9 @@ class FolderScanner(
                     result.text
                 }
                 FileKind.IMAGE, FileKind.SCREENSHOT -> {
-                    imageOcr.extractText(file.docUri)
+                    val analysis = imageOcr.analyzeImage(file.docUri, includeVisualTags = true)
+                    visualTags = analysis.visualTags
+                    analysis.ocrText
                 }
             }
         } catch (_: Exception) {
@@ -170,6 +176,7 @@ class FolderScanner(
             pageCount = pageCount,
             extractedText = boundedText,
             entities = metadata.entities,
+            visualTags = visualTags,
             categoryHint = metadata.categoryHint,
             groupKey = metadata.groupKey,
             ocrStatus = status

@@ -98,6 +98,7 @@ import java.util.Locale
 
 private val SAMPLE_CUES = listOf(
     "electricity bill",
+    "portrait",
     "warranty",
     "registration number",
     "address"
@@ -116,6 +117,7 @@ fun RefindAppScreen(
     onAddFolder: (Uri) -> Unit,
     onRemoveFolder: (String) -> Unit,
     onScanNow: () -> Unit,
+    onForceReindex: () -> Unit,
     onClearIndex: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onToggleVaultLock: (Boolean) -> Unit,
@@ -382,6 +384,10 @@ fun RefindAppScreen(
             onDismiss = { onOpenFoldersSheet(false) },
             onAddFolder = { folderPicker.launch(null) },
             onRemoveFolder = onRemoveFolder,
+            onForceReindex = {
+                onOpenFoldersSheet(false)
+                onForceReindex()
+            },
             onClearIndex = onClearIndex,
             onToggleAutoSync = onToggleAutoSync,
             onToggleVaultLock = onToggleVaultLock
@@ -707,7 +713,35 @@ private fun ResultDocumentCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (doc.entities.isNotEmpty()) {
+                if (doc.visualTags.isNotEmpty()) {
+                Text(
+                    text = "Detected Visual Tags",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    doc.visualTags.forEach { tag ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            if (doc.entities.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -846,6 +880,34 @@ private fun DocumentPreviewSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            if (doc.visualTags.isNotEmpty()) {
+                Text(
+                    text = "Detected Visual Tags",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    doc.visualTags.forEach { tag ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
             if (doc.entities.isNotEmpty()) {
                 Text(
                     text = "Detected Cues (tap to copy)",
@@ -934,6 +996,7 @@ private fun WatchedFoldersSheet(
     onDismiss: () -> Unit,
     onAddFolder: () -> Unit,
     onRemoveFolder: (String) -> Unit,
+    onForceReindex: () -> Unit,
     onClearIndex: () -> Unit,
     onToggleAutoSync: (Boolean) -> Unit,
     onToggleVaultLock: (Boolean) -> Unit
@@ -1066,7 +1129,7 @@ private fun WatchedFoldersSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(onClick = onAddFolder, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.CreateNewFolder, contentDescription = null)
@@ -1074,11 +1137,23 @@ private fun WatchedFoldersSheet(
                     Text("Add Folder")
                 }
                 OutlinedButton(
-                    onClick = onClearIndex,
-                    enabled = state.totalIndexedCount > 0 || state.watchedFolders.isNotEmpty(),
+                    onClick = onForceReindex,
+                    enabled = state.watchedFolders.isNotEmpty() && !state.scanProgress.isRunning,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Clear Index")
+                    Text("Re-index All")
+                }
+            }
+            if (state.totalIndexedCount > 0 || state.watchedFolders.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                TextButton(
+                    onClick = onClearIndex,
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(
+                        text = "Clear All Index",
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }

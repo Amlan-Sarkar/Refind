@@ -13,6 +13,7 @@ enum class DocCategory(val label: String) {
     IDS_FORMS("IDs & Forms"),
     TICKETS("Tickets & Passes"),
     NOTES_ADDRESSES("Notes & Addresses"),
+    PHOTOS("Photos"),
     SCREENSHOTS("Screenshots"),
     PDFS("PDFs")
 }
@@ -43,6 +44,7 @@ data class IndexedDocument(
     val pageCount: Int = 1,
     val extractedText: String,
     val entities: List<String> = emptyList(),
+    val visualTags: List<String> = emptyList(),
     val categoryHint: String = "Documents",
     val groupKey: String = "",
     val ocrStatus: String = "OK",

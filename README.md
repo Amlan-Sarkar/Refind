@@ -23,9 +23,9 @@ Refind watches only user-selected folders and files explicitly shared into its p
 | :--- | :--- |
 | **UI & Media** | Kotlin + Jetpack Compose (Material 3), pinch/double-tap zoomable image preview, scrollable `PdfRenderer` page preview |
 | **Vault Lock** | AndroidX `BiometricPrompt` (`BIOMETRIC_WEAK` / `DEVICE_CREDENTIAL`) via [VaultLockOverlay.kt](app/src/main/java/com/refind/app/ui/VaultLockOverlay.kt) |
-| **Local Index** | SQLite FTS5 v2 (`unicode61` tokenizer, automatic FTS4 fallback), non-destructive migration preserving pins & notes |
-| **Organization & Notes** | Star/Pin important docs, attach searchable local memory notes (`userNote`), filter by `Pinned`, sort by `Relevance` or `Newest`, recent search history |
-| **Image OCR** | Google ML Kit Text Recognition (`Latin` + `Devanagari` offline scripts) |
+| **Local Index** | SQLite FTS5 v3 (`unicode61` tokenizer, automatic FTS4 fallback), non-destructive migrations preserving pins, notes & visual upgrades |
+| **Organization & Notes** | Star/Pin important docs, attach searchable local memory notes (`userNote`), filter by `Pinned` & `Photos`, sort by `Relevance` or `Newest`, recent search history |
+| **On-Device OCR & Vision** | Google ML Kit Text Recognition (`Latin` + `Devanagari`) + offline ML Kit `ImageLabeling` & `FaceDetection` ([VisualTagger.kt](app/src/main/java/com/refind/app/ocr/VisualTagger.kt)) so searches like `portrait`, `human`, `guy`, `face`, or `pet` match unlabelled photos |
 | **PDF Extraction** | `PdfBox-Android` for digital PDFs + `PdfRenderer` + ML Kit OCR fallback for scanned PDFs |
 | **Share In & Out** | `ACTION_SEND` / `ACTION_SEND_MULTIPLE` receiver into `SharedVaultStore` + `FileProvider` Share-out action |
 | **Background Sync** | Toggleable `WorkManager` (`VaultSyncJob`, 6-hour periodic schedule) + incremental `(modifiedAt, sizeBytes)` skip tracking |
@@ -57,7 +57,8 @@ Refind/
 │       │   ├── FolderScanner.kt          # Incremental SAF tree traversal & pruning
 │       │   └── VaultSyncJob.kt           # WorkManager background indexer
 │       ├── ocr/
-│       │   ├── ImageOcrExtractor.kt      # Downsampled ML Kit Latin + Devanagari image OCR
+│       │   ├── ImageOcrExtractor.kt      # Single-decode ML Kit Latin + Devanagari OCR + visual hooks
+│       │   ├── VisualTagger.kt           # Bundled ML Kit ImageLabeling & FaceDetection tagger
 │       │   └── PdfTextExtractor.kt       # PdfBox digital read + PdfRenderer OCR fallback
 │       ├── search/
 │       │   ├── EntityExtractor.kt        # Amounts, IDs, categories & group keys

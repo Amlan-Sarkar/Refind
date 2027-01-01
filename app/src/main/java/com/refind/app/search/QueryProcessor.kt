@@ -41,7 +41,24 @@ object QueryProcessor {
         "tax" to listOf("gst", "tds", "pan", "itr", "challan"),
         "salary" to listOf("payslip", "pay", "ctc", "earnings", "deduction"),
         "id" to listOf("card", "passport", "license", "pan", "aadhaar", "voter", "roll"),
-        "wifi" to listOf("ssid", "password", "router", "network")
+        "wifi" to listOf("ssid", "password", "router", "network"),
+        // Visual & portrait memory cues
+        "portrait" to listOf("face", "person", "human", "selfie", "smiling", "headshot"),
+        "human" to listOf("face", "person", "portrait", "selfie", "people"),
+        "person" to listOf("face", "human", "portrait", "selfie", "people"),
+        "people" to listOf("face", "person", "human", "group", "portrait"),
+        "guy" to listOf("face", "person", "human", "portrait", "selfie", "man"),
+        "man" to listOf("face", "person", "human", "portrait", "selfie", "beard"),
+        "boy" to listOf("face", "person", "human", "portrait", "selfie"),
+        "woman" to listOf("face", "person", "human", "portrait", "selfie"),
+        "girl" to listOf("face", "person", "human", "portrait", "selfie"),
+        "face" to listOf("portrait", "person", "human", "selfie", "smiling"),
+        "selfie" to listOf("face", "portrait", "person", "human", "smiling"),
+        "dog" to listOf("pet", "animal", "puppy", "mammal"),
+        "cat" to listOf("pet", "animal", "kitten", "mammal"),
+        "car" to listOf("vehicle", "automobile", "wheel", "road"),
+        "bike" to listOf("bicycle", "motorcycle", "vehicle", "helmet"),
+        "food" to listOf("meal", "dish", "cuisine", "plate", "tableware")
     )
 
     fun parse(rawInput: String): ParsedQuery {
@@ -90,7 +107,7 @@ object QueryProcessor {
 
     /** Builds a safe SQLite FTS5/FTS4 MATCH expression using prefix matching. */
     fun toFtsQuery(parsed: ParsedQuery): String {
-        val terms = (parsed.coreTokens + parsed.expandedTerms.take(6))
+        val terms = (parsed.coreTokens + parsed.expandedTerms.take(10))
             .map { it.replace(Regex("""[^a-z0-9]"""), "") }
             .filter { it.length >= 2 }
             .distinct()
