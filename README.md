@@ -1,8 +1,9 @@
-# Refind *(Working Title · In Development)*
+# Refind *(Beta · In Development)*
 
-![Status](https://img.shields.io/badge/Status-In_Development_(Beta)-f59e0b?style=flat-square)
-![Platform](https://img.shields.io/badge/Android-7.0%2B_(API_24)-38bdf8?style=flat-square)
-![Network](https://img.shields.io/badge/Network_Permissions-Zero-10b981?style=flat-square)
+[![Status](https://img.shields.io/badge/Status-v0.5.0--beta_(In_Development)-f59e0b?style=flat-square)](https://github.com/Amlan-Sarkar/Refind/releases/tag/beta-latest)
+[![Platform](https://img.shields.io/badge/Android-7.0%2B_(API_24)-38bdf8?style=flat-square)](https://github.com/Amlan-Sarkar/Refind/releases/tag/beta-latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-8b5cf6.svg?style=flat-square)](LICENSE)
+[![Network](https://img.shields.io/badge/Network_Permissions-Zero-10b981.svg?style=flat-square)](#privacy--security-guarantees)
 
 > **Local-first memory search for Android screenshots, PDFs, receipts, and downloads.**  
 > **Beta / In Development:** Features are evolving rapidly. Grab the latest directly installable APK (`Refind-beta-android.apk`) from [**GitHub Releases →**](https://github.com/Amlan-Sarkar/Refind/releases/tag/beta-latest).
@@ -55,9 +56,9 @@ Refind/
 │   │   └── xml/file_paths.xml            # FileProvider paths for shared_vault/
 │   └── java/com/refind/app/
 │       ├── MainActivity.kt               # FragmentActivity host, BiometricPrompt, Share in/out
-│       ├── model/Models.kt               # Document (isPinned, userNote), SortMode, Group & SearchMatch
+│       ├── model/Models.kt               # Document (isPinned, userNote, locationSpot), SortMode, Group & SearchMatch
 │       ├── data/
-│       │   ├── IndexDatabaseHelper.kt    # Local SQLite + FTS5/FTS4 engine (v3 non-destructive schema)
+│       │   ├── IndexDatabaseHelper.kt    # Local SQLite + FTS5/FTS4 engine (v4 non-destructive schema)
 │       │   ├── SharedVaultStore.kt       # Private app storage importer for shared files
 │       │   ├── VaultBackupManager.kt     # AES-256-GCM + PBKDF2 offline vault export/import
 │       │   └── RefindCoordinator.kt      # Folder & vault indexing, pins/notes, backups & search
